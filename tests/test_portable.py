@@ -100,6 +100,54 @@ class PortableTests(unittest.TestCase):
                             env={**os.environ,"PYTHONPATH":"src"},check=True)
         self.assertEqual(json.loads(proc.stdout.decode("ascii"))["source_origin"],"caller_supplied_bytes")
 
+        # Exercise the actual README's shipped V1 frame/propose/inspect cycle
+        # across separate CLI calls; the CSV source remains inert data.
+        from hashlib import sha256
+        from harness import workspace
+        from harness.contract import Contract
+        case=ROOT/"examples/csvjson"
+        bundle_path=case/"portable-frame.json"; action_path=case/"reference-action.json"
+        source=case/"project/csvjson.py"; contract_path=case/"contract.json"
+        golden=ROOT/"bench/smoke/patches/reference.diff"
+        original={p:p.read_bytes() for p in (bundle_path,action_path,source,contract_path,golden)}
+        bundle=json.loads(original[bundle_path]); action=json.loads(original[action_path])
+        self.assertEqual(bundle["contract"],json.loads(original[contract_path]))
+        item=bundle["files"]["csvjson.py"]; raw=base64.b64decode(item["base64"],validate=True)
+        # The distributed bundle carries LF; the checkout alone may be CRLF.
+        self.assertEqual(raw.decode("utf-8"),source.read_text(encoding="utf-8"))
+        self.assertEqual(item["mode"],0o644)
+        contract=Contract.from_dict(bundle["contract"])
+        base=workspace.Snapshot({"csvjson.py":workspace.FileEntry(raw,item["mode"])},frozenset(contract.edit_paths))
+        def call(kind,data):
+            proc=subprocess.run([sys.executable,"-B","-m","harness","portable",kind],
+                                input=encoded(data),capture_output=True,cwd=ROOT,
+                                env={**os.environ,"PYTHONPATH":"src"},timeout=8)
+            self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)
+            self.assertEqual(proc.stderr,b"")
+            return json.loads(proc.stdout.decode("ascii"))
+        frame=call("frame",bundle)
+        pinned={**bundle,"base_digest":frame["base"],"contract_digest":frame["contract"]}
+        proposal=call("propose",{**pinned,"action":action})
+        inspection=call("inspect",{**pinned,"patch":proposal["diagnostic_patch"]})
+        self.assertEqual(len(action["edits"]),1)
+        edit=action["edits"][0]; self.assertIn(edit["span"],frame["shown"])
+        expected=workspace.Snapshot({"csvjson.py":workspace.FileEntry(edit["replacement"].encode("utf-8"),item["mode"])},base.editable)
+        patch_text=proposal["diagnostic_patch"]
+        self.assertEqual(patch_text,golden.read_text(encoding="utf-8"))
+        self.assertEqual(workspace.apply_patch(base,patch_text),expected)
+        self.assertEqual(proposal["candidate"],expected.digest)
+        self.assertEqual(inspection["candidate"],expected.digest)
+        self.assertEqual(inspection["changed_paths"],["csvjson.py"])
+        self.assertEqual(proposal["diagnostic_patch_sha256"],sha256(patch_text.encode()).hexdigest())
+        self.assertEqual(inspection["patch_sha256"],proposal["diagnostic_patch_sha256"])
+        for report in (frame,proposal,inspection):
+            self.assertEqual((report["status"],report["observed_checks"],report["original_written"]),("unverified",0,False))
+            self.assertEqual((report["base"],report["contract"]),(base.digest,contract.digest))
+            self.assertEqual(report["source_origin"],"caller_supplied_bytes")
+            self.assertIs(report["host_tree_attested"],False)
+            self.assertIs(report["project_execution"],False)
+        self.assertEqual({p:p.read_bytes() for p in original},original)
+
 class UnsupportedHostTests(unittest.TestCase):
     def test_live_mode_refuses_without_touching_input(self):
         from harness import cli, workspace

@@ -22,7 +22,7 @@ scope before assigning work.
 
 ## Quick use
 
-Use `python -m harness intent` (or standalone `python -m harness.intent`) under an installation or with `PYTHONPATH=src`. Input is one JSON document on stdin. Here is an entire retry example; the source bytes decode to `retry = 1\n`.
+Input is one UTF-8 JSON document on stdin. Save the following retry example as `draft.json` in the checkout root; the source bytes decode to `retry = 1\n`. The POSIX examples below work from that root without installing the harness. After installing it, `weak-harness intent` is equivalent to `python -m harness intent`.
 
 ```json
 {
@@ -46,9 +46,19 @@ Use `python -m harness intent` (or standalone `python -m harness.intent`) under 
 }
 ```
 
-1. `weak-harness intent < draft.json` returns `needs_decision` (exit 4), the verbatim request, explicitly untrusted assumptions, two outcomes **on the same input**, policy shapes, grouped exact target keys and target counts. No bundle, model frame or patch is returned. Groups expand local keys deterministically; no globs, new files, undeclared paths, or new operational permissions. Neither the human nor the model must hand-author a separate rule for every sibling.
-2. After the user selects the outcome **and sees the associated scope**, the trusted interface supplies `weak-harness intent --choose total3 --review REVIEW_DIGEST < draft.json`. It returns `owner_ready` (exit 0), the exact revision, selected witness and policy, plus `frame.messages` and a v2 `bundle`. Send the **ready frame** to the model; it contains the selected material outcome as a separately labelled interpretation alongside the verbatim owner source. Use the bundle with v2 propose/inspect to consume the returned action. Bare generic v2 re-framing does not reconstruct the interview-enriched frame. This is **not** a verified behavior or an automatic write.
+1. `PYTHONPATH=src python3 -B -m harness intent < draft.json` returns `needs_decision` (exit 4), the verbatim request, explicitly untrusted assumptions, two outcomes **on the same input**, policy shapes, grouped exact target keys and target counts. No bundle, model frame or patch is returned. Groups expand local keys deterministically; no globs, new files, undeclared paths, or new operational permissions. Neither the human nor the model must hand-author a separate rule for every sibling.
+2. After the owner selects the outcome **and explicitly approves the displayed exact scope**, the trusted interface replaces `REVIEW_DIGEST` with the `review_digest` from step 1 and supplies `PYTHONPATH=src python3 -B -m harness intent --choose total3 --review REVIEW_DIGEST < draft.json`. It returns `owner_ready` (exit 0), the exact revision, selected witness and policy, plus `frame.messages` and a v2 `bundle`. Send the **ready frame** to the model; it contains the selected material outcome as a separately labelled interpretation alongside the verbatim owner source. Use the bundle with v2 propose/inspect to consume the returned action. Bare generic v2 re-framing does not reconstruct the interview-enriched frame. This is **not** a verified behavior or an automatic write.
 3. If a trusted owner-facing integration already holds an *exact* example and a real approval for the selected option's `scope_grant`, use `--owner-example '{"input":{"initial_attempt":1},"expected":3}' --approved-policy GRANT`. The owner doesn't have to answer the outcome question again. The plain `policy_digest` is not a grant. The grant is bound to the full current draft, source bundle, choice and exact policy. Matching outcome without scope approval requests only scope; a different input/output remains unresolved. A reviewed grant's mere existence in program output is **not** authorization: an adapter must obtain the owner's consent separately. Never put a model-supplied choice or grant into these trusted CLI flags. Do not expose sensitive examples in process-list-visible command lines; trusted in-process hosts can call `intent.resolve(...)` instead.
+
+On Windows PowerShell from the same checkout root, use Python 3.11+ and pass the file as a byte stream instead of shell text/redirection. The byte-stream wrapper preserves the Korean text and CLI exit status in the example; the PowerShell command has not been independently run on Windows:
+
+```powershell
+$env:PYTHONPATH = 'src'
+$intentCommand = "import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-B', '-m', 'harness', 'intent', *sys.argv[1:]], stdin=open('draft.json', 'rb')).returncode)"
+python -B -c $intentCommand
+# Only after the owner approves total3 and its scope, replace REVIEW_DIGEST with review_digest from the first result:
+python -B -c $intentCommand --choose total3 --review REVIEW_DIGEST
+```
 
 If a validated contract already contains a material open question, the normal diagnostic, structured, repair, full-file diff and sparse-range proposal commands stop before issuing a proposal frame or patch. The CLI returns exit 4 (needs_decision) with the recorded question; no model or measurement is started. Read-only source lookup and patch inspection remain possible. This gate honors recorded decisions; it does not infer whether the caller omitted another ambiguity. The full-file diff frame includes additional owner sources verbatim after resolution.
 

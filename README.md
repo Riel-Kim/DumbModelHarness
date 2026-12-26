@@ -49,12 +49,27 @@ print(inspection['status'], inspection['observed_checks'], inspection['original_
 ```
 
 This uses the portable version-1 bundle format: source bytes and integer file modes
-belong to the trusted caller; the model supplies only an action using the issued
-span IDs. If using your own model, send only the `messages` from the frame, retain
-the original bundle and both digests, and put the returned JSON action in
-`action` when proposing. Inspection checks whether the diagnostic diff applies
-to those supplied bytes. Expected final line: `unverified 0 False`. No fixture
-code runs; the real checkout is not attested or modified.
+belong to the trusted caller. If using your own model, send only the `messages`
+from the current frame and retain the original bundle and both digests. The model
+may return one of three actions:
+
+- `read`: for example, `{"action":"read","span":"v0:s2"}` (use the actual unshown
+  span ID listed in the current frame). If the request fits the existing owner
+  scope and your budget, add the ID to the bundle's top-level `read` list, e.g.
+  `"read":["v0:s2"]`, and call `portable frame` again. Keep the cumulative list
+  of at most two distinct extra span IDs. Reads do not grant write access.
+- `decline`: report the reason and stop without submitting a proposal. If more
+  source or authority is needed, ask the owner rather than expanding the scope.
+- `propose`: put this action in `action` on the original bundle, with the same
+  `read` list used for the latest frame and its exact `base` and `contract`
+  values as `base_digest` and `contract_digest`. Use only displayed writable
+  spans. Stop if the captured source or contract has changed.
+
+Only `propose` actions go to `portable propose`; `read` and `decline` do not.
+The stateless caller must also track its cumulative effort budget. Inspection
+checks whether the diagnostic diff applies to those supplied bytes. Expected
+final line: `unverified 0 False`. No fixture code runs; the real checkout is not
+attested or modified.
 
 Or, on a supported Linux checkout, inspect a supplied fixture patch:
 
