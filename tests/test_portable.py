@@ -118,11 +118,11 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(item["mode"],0o644)
         contract=Contract.from_dict(bundle["contract"])
         base=workspace.Snapshot({"csvjson.py":workspace.FileEntry(raw,item["mode"])},frozenset(contract.edit_paths))
-        def call(kind,data):
+        def call(kind,data,rc=0):
             proc=subprocess.run([sys.executable,"-B","-m","harness","portable",kind],
                                 input=encoded(data),capture_output=True,cwd=ROOT,
                                 env={**os.environ,"PYTHONPATH":"src"},timeout=8)
-            self.assertEqual(proc.returncode,0,proc.stdout+proc.stderr)
+            self.assertEqual(proc.returncode,rc,proc.stdout+proc.stderr)
             self.assertEqual(proc.stderr,b"")
             return json.loads(proc.stdout.decode("ascii"))
         frame=call("frame",bundle)
@@ -147,6 +147,46 @@ class PortableTests(unittest.TestCase):
             self.assertIs(report["host_tree_attested"],False)
             self.assertIs(report["project_execution"],False)
         self.assertEqual({p:p.read_bytes() for p in original},original)
+
+        # The external V1 caller re-frames with cumulative extra read IDs.
+        files={"a-index.txt":workspace.FileEntry(b"owner index\n",0o444),
+               "b-settings.txt":workspace.FileEntry(b"rate = 1\r\n",0o640),
+               "c-guide.txt":workspace.FileEntry(b"reference only\n",0o444)}
+        c=Contract.from_request("Set the rate to 2; retain unrelated content.",
+                                read_paths=sorted(files),edit_paths=["b-settings.txt"])
+        b=workspace.Snapshot(files,frozenset(c.edit_paths))
+        packet={"schema":1,"contract":json.loads(c.canonical_json()),"files":{
+            p:{"base64":base64.b64encode(e.data).decode(),"mode":e.mode} for p,e in files.items()}}
+        unchanged=encoded(packet)
+        def spans(f): return json.loads(f["messages"][1]["content"].split("\n",1)[1])["spans"]
+        first=call("frame",packet); catalog=spans(first)
+        target,guide=(next(k for k,v in catalog.items() if v.startswith(p+" bytes "))
+                      for p in ("b-settings.txt","c-guide.txt"))
+        for k in (target,guide):
+            self.assertNotIn(k,first["shown"])
+            self.assertTrue(catalog[k].endswith("; read to see"))
+        for kind in ("read","decline"):
+            self.assertIn('"action":"'+kind+'"',first["messages"][0]["content"])
+        reads=[]
+        for k,text in ((target,"editable\nrate = 1\r\n"),(guide,"read-only\nreference only\n")):
+            reads.append(k); latest=call("frame",{**packet,"read":reads})
+            self.assertEqual(set(latest["shown"]),set(first["shown"])|set(reads))
+            self.assertTrue(spans(latest)[k].endswith(text))
+            self.assertEqual((latest["base"],latest["contract"]),(first["base"],first["contract"]))
+        bound={**packet,"base_digest":latest["base"],"contract_digest":latest["contract"]}
+        action={"action":"propose","edits":[{"span":target,"replacement":"rate = 2\r\n"}]}
+        admitted=call("propose",{**bound,"read":reads,"action":action})
+        expected=workspace.Snapshot({**files,"b-settings.txt":workspace.FileEntry(b"rate = 2\r\n",0o640)},b.editable)
+        self.assertEqual(workspace.apply_patch(b,admitted["diagnostic_patch"]),expected)
+        self.assertEqual((admitted["candidate"],admitted["status"],admitted["observed_checks"],admitted["original_written"]),
+                         (expected.digest,"unverified",0,False))
+        for extra,reply,reason in (({},action,"span_not_issued_or_not_editable"),
+                ({"read":reads},{"action":"read","span":target},"expected a propose action"),
+                ({"read":reads},{"action":"decline","reason":"Need more owner information."},"expected a propose action")):
+            rejected=call("propose",{**bound,**extra,"action":reply},3)
+            self.assertEqual((rejected["status"],rejected["reason"]),("unverified",reason))
+            self.assertNotIn("diagnostic_patch",rejected)
+        self.assertEqual(encoded(packet),unchanged)
 
 class UnsupportedHostTests(unittest.TestCase):
     def test_live_mode_refuses_without_touching_input(self):
