@@ -1,6 +1,8 @@
 # Source distribution only: keep the documented examples, tests, and linked docs usable.
 include .github/ISSUE_TEMPLATE/bug_report.md
 include .github/ISSUE_TEMPLATE/experiment.md
+include .github/check-sdist.py
+include .github/sdist-build-requirements.txt
 include ACCEPTANCE.md
 include CONTRIBUTING.md
 include PACKAGE-ACCEPTANCE.md
