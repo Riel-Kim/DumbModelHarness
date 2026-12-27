@@ -58,10 +58,10 @@ def _args(argv):
                 sub.add_argument("--frame-digest",required=True,help="pin from the full diff frame previously issued by the host")
                 sub.add_argument("--action",type=Path,required=True,help="finished model response: raw unified diff, not a shell command")
         if action=="find":
-            sub.add_argument("--literal",required=True,help="case-sensitive literal on one physical line")
+            sub.add_argument("--literal",required=True,help="nonempty case-sensitive literal, 1-160 UTF-8 bytes; no CR, LF or NUL")
             sub.add_argument("--path",help="optional exact file in the authorized read scope")
             sub.add_argument("--windows",dest="suggest_windows",action="store_true",help="return advisory physical-window metadata only; no source text or edit grant")
-            sub.add_argument("--remaining-bytes",type=int,default=4096,help="remaining display allowance; max 4096 UTF-8 bytes")
+            sub.add_argument("--remaining-bytes",type=int,default=4096,help="nonnegative display allowance in UTF-8 bytes; capped at 4096")
             sub.add_argument("--base-digest");sub.add_argument("--contract-digest")
             sub.add_argument("--from-patch",type=Path);sub.add_argument("--candidate-digest")
         if action in ("check","run","frame","propose"):
