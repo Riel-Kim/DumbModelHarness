@@ -1,6 +1,8 @@
 """Reviewed portable-only tests on real non-Linux hosts; no native qualification."""
 import json
 import os
+import re
+import shutil
 from pathlib import Path
 import stat
 import subprocess
@@ -199,6 +201,100 @@ def run_roster():
         raise SystemExit("Portable tests failed, skipped, or did not all run")
 
 
+def check_documented_intent_powershell(home):
+    """Check the documented wrapper on actual Windows PowerShell, static data only."""
+    def need(ok, reason):
+        if not ok:
+            raise SystemExit("Windows PowerShell intent smoke: " + reason)
+
+    need(sys.platform == "win32", "actual Windows host required")
+    shell = shutil.which("powershell.exe")
+    need(shell is not None, "PowerShell executable unavailable")
+    python = shutil.which("python")
+    need(python is not None and Path(python).resolve() == Path(sys.executable).resolve(),
+         "documented python command does not select the CI interpreter")
+    quick = (ROOT / "docs/intent.md").read_text(encoding="utf-8").split("## Quick use\n", 1)[1]
+    raw = (quick.split("```json\n", 1)[1].split("\n```", 1)[0] + "\n").encode("utf-8")
+    draft = json.loads(raw)
+    options = [("total3", "최초 시도 포함 3번", 3), ("extra3", "최초 시도 후 3번 더", 4)]
+    need(draft["request"] == "재시도 세 번으로" and
+         [(o["id"], o["label"], o["expected"]) for o in draft["witness"]["options"]] == options,
+         "reviewed Korean documentation fixture changed")
+    need(draft["files"] == {"config.toml": {"base64": "cmV0cnkgPSAxCg==", "mode": 420}},
+         "reviewed inert source changed")
+
+    # Compare documentation as data; never evaluate a Markdown code block.
+    env_line = "$env:PYTHONPATH = 'src'"
+    wrapper = ('$intentCommand = "import subprocess, sys; sys.exit(subprocess.run('
+               "[sys.executable, '-B', '-m', 'harness', 'intent', *sys.argv[1:]], "
+               'stdin=open(\'draft.json\', \'rb\')).returncode)"')
+    pending_line = "python -B -c $intentCommand"
+    choice_line = "python -B -c $intentCommand --choose total3 --review REVIEW_DIGEST"
+    lines = quick.split("```powershell\n", 1)[1].split("\n```", 1)[0].splitlines()
+    need([s for s in lines if s and not s.startswith("#")] ==
+         [env_line, wrapper, pending_line, choice_line], "documented commands changed")
+
+    root = home / "intent-doc"
+    root.mkdir()
+    shutil.copytree(ROOT / "src/harness", root / "src/harness",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    source = root / "draft.json"
+    source.write_bytes(raw)
+    script = root / "intent-doc.ps1"
+    script.write_bytes(("param([string]$ReviewDigest)\n" + env_line + "\n" + wrapper +
+                        "\nif ($ReviewDigest) {\n    " + choice_line.replace("REVIEW_DIGEST", "$ReviewDigest") +
+                        "\n} else {\n    " + pending_line + "\n}\nexit $LASTEXITCODE\n").encode("ascii"))
+    before = snapshot(root)
+
+    def call(rc, *args):
+        result = subprocess.run([shell, "-NoLogo", "-NoProfile", "-NonInteractive",
+                                 "-File", str(script), *args], cwd=root,
+                                capture_output=True, timeout=15)
+        need(result.returncode == rc, f"expected PowerShell exit {rc}, got {result.returncode}")
+        need(not result.stderr, "unexpected PowerShell stderr")
+        need(source.read_bytes() == raw and snapshot(root) == before, "fixture changed")
+        return json.loads(result.stdout)
+
+    pending = call(4)
+    need(pending.get("status") == "needs_decision" and pending.get("owner_ready") is False
+         and pending.get("request") == draft["request"]
+         and pending.get("question", "").startswith(draft["witness"]["question"])
+         and [(o["id"], o["label"], o["expected"]) for o in pending["options"]] == options
+         and pending.get("observed_checks") == 0 and pending.get("original_written") is False
+         and not ({"frame", "bundle", "patch", "diagnostic_patch", "messages"} & pending.keys()),
+         "pending owner decision or Korean witness mismatch")
+    pin = pending.get("review_digest")
+    need(isinstance(pin, str) and re.fullmatch("[0-9a-f]{64}", pin), "missing review digest")
+    # The test is the owner of this synthetic fixture only.
+    ready = call(0, pin)
+    need(ready.get("status") == "owner_ready" and ready.get("owner_ready") is True
+         and ready.get("selected") == "total3"
+         and ready.get("witness") == {"input": {"initial_attempt": 1}, "expected": 3}
+         and ready.get("approval", {}).get("channel") == "owner_choice"
+         and ready["approval"]["scope_grant"] == pending["options"][0]["scope_grant"]
+         and ready.get("policy_digest") == pending["options"][0]["policy_digest"]
+         and ready.get("behavior_verified") is False
+         and ready.get("observed_checks") == 0 and ready.get("original_written") is False,
+         "approved fixture outcome or scope binding mismatch")
+    bundle = ready["bundle"]
+    need(bundle["schema"] == 2 and bundle["files"] == draft["files"]
+         and bundle["contract"]["intent"] == draft["request"]
+         and bundle["contract"]["scope"] == {"read_paths": ["config.toml"], "edit_paths": ["config.toml"]}
+         and bundle["policy"] == {"version": 1, "files": {"config.toml": "toml"},
+                                  "shapes": {"two": {"const": 2}},
+                                  "rules": [{"file": "config.toml", "path": ["retry"],
+                                             "op": "replace", "shape": "two"}]},
+         "approved structured bundle mismatch")
+    frame = ready["frame"]
+    need(frame.get("status") == "unverified" and frame.get("observed_checks") == 0
+         and frame.get("project_execution") is False and frame.get("original_written") is False
+         and frame.get("host_tree_attested") is False
+         and frame.get("contract") == ready["contract_digest"]
+         and frame.get("policy_digest") == ready["policy_digest"] and frame.get("messages"),
+         "ready diagnostic frame mismatch")
+    print("Windows PowerShell documented intent: both fixture calls passed (static only)", flush=True)
+
+
 def main():
     host = {"darwin": "Darwin", "win32": "Windows"}.get(sys.platform)
     if host is None:
@@ -210,6 +306,8 @@ def main():
         check_live_refusal(home)
         print("Doctor and live request: expected unavailable; no execution or source writes",
               flush=True)
+        if sys.platform == "win32":
+            check_documented_intent_powershell(home)
         run_roster()
 
 
