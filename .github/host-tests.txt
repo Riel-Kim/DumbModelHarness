@@ -60,6 +60,7 @@ test_python_wasi.WasiPreflight
 test_regions_diagnostics
 test_repair
 test_smoke_oracle
+test_static_attempt
 test_sparse_ranges
 test_structured_frame
 test_structured_policy

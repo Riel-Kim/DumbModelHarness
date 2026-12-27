@@ -34,6 +34,7 @@ include docs/preserve-contrasts.md
 include docs/public-text-difference.md
 include docs/python-wasi.md
 include docs/source-find.md
+include docs/static-model-attempt.md
 include docs/syntax-feedback.md
 include docs/unified-diff.md
 include docs/wasi-functions.md

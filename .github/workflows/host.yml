@@ -88,7 +88,7 @@ jobs:
                    if line.strip() and not line.lstrip().startswith('#')]
           if not names or len(set(names)) != len(names):
               raise SystemExit('Empty or duplicate host test selectors')
-          expected_count = 535  # Review and update with the host selector roster.
+          expected_count = 543  # Review and update with the host selector roster.
           loader = unittest.TestLoader()
           suite = loader.loadTestsFromNames(names)
 
@@ -106,4 +106,27 @@ jobs:
           if (not result.wasSuccessful() or result.skipped
                   or result.testsRun != expected_count):
               raise SystemExit('Host checks failed, skipped, or did not run the expected count')
+          PY
+      - name: Build source distribution and check linked static attempt docs
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'build==1.2.2'
+          mkdir -p "$RUNNER_TEMP/source-dist"
+          python -m build --sdist --outdir "$RUNNER_TEMP/source-dist"
+          python - <<'PY'
+          from pathlib import Path
+          import tarfile
+          import os
+
+          archives = list((Path(os.environ['RUNNER_TEMP']) / 'source-dist').glob('*.tar.gz'))
+          if len(archives) != 1:
+              raise SystemExit('Expected one built source distribution')
+          with tarfile.open(archives[0], 'r:gz') as archive:
+              names = {name.split('/', 1)[1] for name in archive.getnames() if '/' in name}
+          required = {'docs/static-model-attempt.md', 'src/harness/static_attempt.py'}
+          if not required <= names:
+              raise SystemExit(f'Source archive is missing {sorted(required - names)}')
+          print('Built source archive includes attempt module and linked docs')
           PY
