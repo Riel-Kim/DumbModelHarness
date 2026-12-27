@@ -76,12 +76,12 @@ def _args(argv):
                              help="separate owner-pinned final cases, never shown to model; direct or explicit native package Python WASI")
         if action in ("check","run","capture","frame"):
             sub.add_argument("--python-wasi",type=Path,metavar="RUNTIME_DIR",
-                             help="opt in: pinned local Python WASI archives for one pure Python script")
+                             help="pinned local Python WASI runtime directory; native execution currently held (unavailable)")
             profiles=sub.add_mutually_exclusive_group()
             profiles.add_argument("--call-functions",action="store_true",
-                             help="opt in to fixed JSON calls to exact owner-declared functions; requires --python-wasi")
+                             help="fixed JSON calls to exact owner-declared functions; requires --python-wasi; native execution currently held (unavailable)")
             profiles.add_argument("--call-package",action="store_true",
-                                  help="opt in to fixed JSON function calls over a complete declared pure Python package")
+                                  help="fixed JSON function calls over a complete declared pure Python package; requires --python-wasi; native execution currently held (unavailable)")
         if action in ("frame","check","propose"):
             sub.add_argument("--large-view",action="store_true",help="only with --all: opt into 32 KiB/32 spans instead of 16 KiB/16 spans")
             sub.add_argument("--all",dest="all_spans",action="store_true",
