@@ -81,6 +81,8 @@ python3 -B -m harness inspect --repo examples/csvjson/project \
 
 An applicable patch is still **unverified**, with zero observed behavior checks. Portable mode works on explicitly provided bytes in memory; it does not certify the on-disk checkout. Native filesystem capture requires supported Linux file-descriptor and mount semantics. Windows/macOS execution and native capture are not qualified.
 
+The existing portable host-only roster also passed one [macOS 15 ARM64 / CPython 3.12.10 qualification probe](https://github.com/Riel-Kim/DumbModelHarness/actions/runs/52067646097/job/160994886102), with 100/100 tests and zero skips. This is evidence for that specific static workflow only, not ongoing macOS CI, native execution, or model efficacy.
+
 For a local editable installation of the harness itself (not the target project), use a Python virtual environment and `python -m pip install -e .`. Packaging uses setuptools; static runtime has no third-party dependencies. The installed CLI retains the original `weak-harness` command, equivalent to `python -m harness`. No model or runtime downloads are automatic.
 
 ## How it works
