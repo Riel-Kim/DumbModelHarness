@@ -42,6 +42,7 @@ def _args(argv):
     subs = p.add_subparsers(dest="command", required=True)
     subs.add_parser("doctor", help="report execution readiness; never run project code")
     subs.add_parser("intent",help="review an owner decision; intent --help for options")
+    subs.add_parser("intake",help="summarize private self-reported JSONL events from stdin; no project execution")
     portable = subs.add_parser("portable",help="static source bundle from stdin; no host file access")
     portable.add_argument("operation",choices=("frame","propose","inspect"))
     for action in ("check","inspect","run","frame","propose","capture","find","diff-frame","import-diff"):
@@ -122,6 +123,10 @@ def main(argv=None):
         return intent_main(argv[1:])
     args = _args(argv)
     try:
+        if args.command == "intake":
+            from .intake import MAX_LOG, summarize
+            _emit(summarize(sys.stdin.buffer.read(MAX_LOG+1)))
+            return 0
         if args.command == "portable":
             from .portable import MAX_BUNDLE, request
             result=request(args.operation, sys.stdin.buffer.read(MAX_BUNDLE+1))

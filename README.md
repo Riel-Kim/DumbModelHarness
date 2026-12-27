@@ -1,8 +1,14 @@
 # DumbModelHarness
 
-**An experimental, static-first patch harness for smaller coding models.** The goal is to make a limited model's work easier to trust: give it only the authorized context, reject ambiguous or out-of-scope edits, protect the original, and release a patch only when the available evidence supports it. This is research software, not a claim of universal correctness, model uplift, or production isolation.
+**An experimental, static-first patch harness for smaller coding models.** The product goal is for an owner to delegate a bounded maintenance change in **their own existing project** to a specified small model and receive either a patch supported by independent change **and** preservation evidence, or an honest refusal/unknown with the original untouched. The owner should not have to solve the task in order to prepare it. This is research software: today it does **not** establish that this workflow is usable, reliable, frontier-equivalent, or production-isolated.
 
 > **Native WASI execution is on security hold.** The previously pinned Wasmtime 51.0.0 is affected by [GHSA-2w65-gj86-pqc2](https://github.com/bytecodealliance/wasmtime/security/advisories/GHSA-2w65-gj86-pqc2). All three native execution profiles fail closed until a patched runtime is independently qualified. No verified runtime patch, model-driven run on that substrate, native guest execution, or fallback to host execution is available on this pin. Do not try to bypass the hold. [Runtime status and design](docs/python-wasi.md).
+
+## What would count as progress
+
+Track consecutive incoming owner requests **before** selecting eligible tasks. Report the fraction that reach independently observed change and preservation, the fraction actually deliverable, and the human time spent preparing and reviewing each request. Compare the same specified small model on the same frozen tasks with and without the harness; count refusals, unsupported requests, scope revisions, regressions and missing evidence in their original denominator. A good static patch or a passing harness test is **not** a solved user task. See the [intake ledger](docs/intake-ledger.md) for the first offline measurement step and the [architecture reset](docs/architecture-reset.md) for the separate runtime and delivery gates.
+
+While native execution remains held, **verified delivery coverage is unmeasured**, not zero measured successes and not a product claim. The static path can be evaluated separately without running user code, but cannot supply behavioral confidence.
 
 ## Quick start
 

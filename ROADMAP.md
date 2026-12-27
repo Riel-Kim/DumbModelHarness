@@ -2,13 +2,14 @@
 
 Our goal is to make a smaller coding model's changes trustworthy within explicit, measurable limits, not to replace that model with a stronger one or claim that every possible task is solvable.
 
-## Immediate priorities
+## Immediate priorities (in order)
 
-- Keep diagnostic edits precise: authorized bytes only, unique matching, small scoped context, exact forward/reverse replay and unchanged original.
-- Keep material intent choices owner-controlled; distinguish unknown requirements from contradictory examples.
-- Maintain fail-closed delivery on missing evidence, failed preservation or scope violations.
-- Independently qualify a patched runtime before enabling native execution. Preserve the current hold and never use host execution as fallback.
-- Improve static portability and test it on supported platforms, including newline and Unicode handling.
+1. **Measure owner-request coverage.** Prospectively log consecutive natural maintenance requests and human preparation effort using the [offline intake ledger](docs/intake-ledger.md). Publish only sanitized aggregate counts. A synthetic fixture tests the protocol, not usability; actual task mix and human effort must be collected from consenting real owners.
+2. **Measure small-model attempts without claiming delivery.** Qualify one concrete adapter, then connect it to the existing static diagnostic path under frozen scope and bounded calls. Account for every refusal, malformed action, and unverified patch; do not dispatch the actor ahead of the measured baseline preflight. Compare the **same** small model in matched ordinary and harness arms on private maintenance requests.
+3. **Restore independent behavior evidence separately.** Requalify the held runtime in a security-reviewed change before measuring change and preservation on candidate code. Only an exact pinned patch passing the existing independent final gate may be delivered. No host or alternate execution fallback.
+4. **Make a product claim only from end-to-end evidence.** Report original intake denominator, independently solved requests, eligible/dispatched conditional outcomes, delivered requests, owner effort and failure categories. Pre-register task mix and success/coverage thresholds. Narrow the claim or change the model if results fail; do not hide failures behind a more selective contract.
+
+**Defer** additional edit grammars, static portability refinements, and protocol complexity unless a registered real-task comparison shows they are the main blocker. Keep existing scope, stale-input, original-preservation and fail-closed checks intact.
 
 ## Maintenance-first research track
 
