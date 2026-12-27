@@ -59,6 +59,7 @@ test_proposal_catalog
 test_python_wasi.WasiPreflight
 test_regions_diagnostics
 test_repair
+test_sdist_composition
 test_smoke_oracle
 test_sparse_ranges
 test_structured_frame
