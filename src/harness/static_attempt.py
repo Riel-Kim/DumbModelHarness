@@ -76,7 +76,7 @@ def run(base, contract, adapter):
             break
         if action["action"] == "read":
             key = action["span"]
-            if key in reads or len(reads) >= MAX_READS:
+            if key in frame_result["shown"] or key in reads or len(reads) >= MAX_READS:
                 report["reason"] = "read_budget_or_duplicate"
                 break
             try:

@@ -60,6 +60,7 @@ class StaticAttemptTests(unittest.TestCase):
         actions = [
             (Script({"action": "decline", "reason": "Need an owner choice"}), "model_declined"),
             (Script({"action": "read", "span": "invented"}), "read_not_authorized"),
+            (Script({"action": "read", "span": "v0:s1"}), "read_budget_or_duplicate"),
             (Script({"action": "propose", "edits": [{"span": "v0:s999", "old": "x", "new": "y"}]}),
              "static_proposal_rejected"),
         ]
@@ -69,6 +70,9 @@ class StaticAttemptTests(unittest.TestCase):
                 self.assertEqual((report["reason"], report["status"]), (reason, "unverified"))
                 self.assertNotIn("diagnostic_patch", report)
                 self.assertNotIn("patch", report)
+                self.assertEqual(report["calls"], 1)
+                self.assertEqual(report["reads"], 0)
+                self.assertEqual(len(script.frames), 1)
         class Broken(Script):
             def generate(self, *args, **kwargs):
                 raise model.ModelActionError("private contents", usage=model.Usage(100, 12, 0, 0, 0, "provider"))
