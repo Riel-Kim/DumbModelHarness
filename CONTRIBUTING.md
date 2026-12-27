@@ -34,7 +34,7 @@ PYTHONPATH=src python3 -B -m unittest discover -s tests -v
 
 Local discovery is not the same as hosted CI selection. Hosted Linux tests use the reviewed selectors in `.github/host-tests.txt`; the portable job uses the explicit roster in `.github/run-portable-host-tests.py`. In a contribution, identify which new or changed tests actually ran in each claimed check. A green CI result does not establish that an unselected test passed.
 
-The separate Linux Python 3.12 source-distribution check compares required source files and selected archive contents. It does not establish that the complete `tests/` inventory is bundled or runnable from the archive. Report this as packaging evidence, separately from test results.
+The separate Linux Python 3.12 source-distribution check compares required source files, including the checkout's top-level `tests/test_*.py` roster and exact bytes, against archive contents. It does not establish that the test suite is runnable from the archive. Report this as packaging evidence, separately from test results.
 
 For behavior-driving changes, distinguish static diagnostics, mocked outcomes, fixed fixture observations and genuine isolated executions. Do not report skipped, timed-out, unknown, or unrun checks as passes. Attach only sanitized publicly shareable reproductions.
 

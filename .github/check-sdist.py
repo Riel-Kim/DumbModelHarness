@@ -30,7 +30,11 @@ def check(directory):
     if len(archives) != 1:
         raise ValueError("expected one newly built source archive")
     name = archives[0].name.removesuffix(".tar.gz")
+    source_tests = {p.as_posix() for p in Path("tests").glob("test_*.py")}
+    if not source_tests:
+        raise ValueError("missing first-party test modules")
     required = (declared | {p.as_posix() for p in Path("src/harness").glob("*.py")}
+                | source_tests
                 | {"README.md", "LICENSE", "MANIFEST.in", "pyproject.toml"})
     if not required or not all(Path(p).is_file() for p in required):
         raise ValueError("missing required local source files")
@@ -54,7 +58,7 @@ def check(directory):
         for path in sorted(required):
             if archive.extractfile(files[path]).read() != Path(path).read_bytes():
                 raise ValueError(f"source archive bytes differ from checkout: {path}")
-        for prefix in ("docs/", "examples/", "bench/smoke/", "src/harness/"):
+        for prefix in ("docs/", "examples/", "bench/smoke/", "src/harness/", "tests/"):
             expected = {p for p in required if p.startswith(prefix)}
             included = {p for p in files if p.startswith(prefix)}
             if included != expected:
