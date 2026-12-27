@@ -114,7 +114,7 @@ def _fallback_context(snapshot,literal,path,radius,room,after,primary):
     return {},set(),None
 
 
-def find_context(snapshot, literal, *, remaining, path=None, radius=2):
+def find_context(snapshot, literal, *, remaining, path=None, radius=2, span_ids=None):
     """Return (display text, UTF-8 bytes charged), including all labels and line numbers.
 
     Match by sorted path then line. Prefer hits to context, then nearest lines.
@@ -137,7 +137,8 @@ def find_context(snapshot, literal, *, remaining, path=None, radius=2):
             if previous != p:
                 out.append(f"[FILE {p}]")
                 previous = p
-            out.append(f"{i+1}: {table[p,i][0]}")
+            label = f" [span {span_ids[p,i]}]" if span_ids and (p,i) in span_ids else ""
+            out.append(f"{i+1}{label}: {table[p,i][0]}")
         txt = "\n".join(out)
         return txt, len(txt.encode("utf-8"))
 

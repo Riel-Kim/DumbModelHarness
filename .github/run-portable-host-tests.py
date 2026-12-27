@@ -113,8 +113,9 @@ ROSTER = (
     'test_diff_packet.StaticPublicCaseProjection.test_case_stdout_counts_exact_frame_limit_both_routes_and_replay',
     'test_portable.UnsupportedHostTests.test_direct_identity_refuses_unsupported_platform_before_worker_import',
     'test_portable.UnsupportedHostTests.test_package_identity_refuses_unsupported_platform_before_worker_import',
-    'test_static_attempt.StaticAttemptTests.test_find_then_read_then_propose_within_owner_scope',
-    'test_static_attempt.StaticAttemptTests.test_find_cannot_search_outside_owner_scope_or_reuse_read_budget',
+    'test_static_attempt.PortableAttemptTests.test_lookup_identifies_unread_multichunk_span_without_granting_it',
+    'test_static_attempt.PortableAttemptTests.test_find_then_read_then_propose_within_owner_scope',
+    'test_static_attempt.PortableAttemptTests.test_find_cannot_search_outside_owner_scope_or_reuse_read_budget',
     'test_static_attempt.PortableAttemptTests.test_attempt_refuses_output_directory_option',
     'test_static_attempt.PortableAttemptTests.test_unavailable_capture_refuses_before_source_or_model',
 )
@@ -196,7 +197,7 @@ def test_ids(group):
 def run_roster():
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromNames(ROSTER)
-    if loader.errors or len(ROSTER) != 104 or len(set(ROSTER)) != 104:
+    if loader.errors or len(ROSTER) != 105 or len(set(ROSTER)) != 105:
         raise SystemExit("Invalid reviewed portable roster")
     if tuple(test_ids(suite)) != ROSTER:
         raise SystemExit("Portable test discovery did not match the exact reviewed roster")

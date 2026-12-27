@@ -5,6 +5,7 @@ import time
 
 from . import engine, model, workspace
 from .source_context import find_context, MAX_BYTES as MAX_FIND_BYTES
+from .line_edits import _lines
 
 MAX_CALLS = 3
 MAX_READS = 2
@@ -38,14 +39,15 @@ def run(base, contract, adapter):
             report["reason"] = "time_budget"
             break
         frames = []
+        span_sets = []
         try:
-            frame_result = engine.diagnostic(base,contract,reads,anchored=True,_frame_out=frames,
+            frame_result = engine.diagnostic(base,contract,reads,anchored=True,_frame_out=frames,_spans_out=span_sets,
                                              _lookup=lookup,
                                              _allow_find=lookups == 0 and read_actions < MAX_READS)
         except (ValueError,model.ModelError):
             report["reason"] = "diagnostic_frame_unavailable"
             break
-        if frame_result.get("reason") != "diagnostic_frame" or len(frames) != 1:
+        if frame_result.get("reason") != "diagnostic_frame" or len(frames) != 1 or len(span_sets) != 1:
             report["reason"] = "diagnostic_frame_unavailable"
             break
         lookup = None
@@ -91,9 +93,22 @@ def run(base, contract, adapter):
             try:
                 read_view = workspace.Snapshot(
                     {path: base.files[path] for path in contract.read_paths}, frozenset())
+                span_ids = {}
+                by_path = {}
+                for span_id, span in span_sets[0].items():
+                    by_path.setdefault(span.path, []).append((span.start, span.stop, span_id))
+                for path, ranges in by_path.items():
+                    ranges.sort()
+                    position = 0
+                    for line_index, (start, _, _, _) in enumerate(_lines(base.files[path].data)):
+                        while position < len(ranges) and start >= ranges[position][1]:
+                            position += 1
+                        if position < len(ranges) and ranges[position][0] <= start:
+                            span_ids[path, line_index] = ranges[position][2]
                 lookup, size = find_context(
                     read_view, action["literal"], path=action.get("path"),
-                    radius=action.get("radius", 2), remaining=MAX_FIND_BYTES)
+                    radius=action.get("radius", 2), remaining=MAX_FIND_BYTES,
+                    span_ids=span_ids)
                 if not lookup:
                     raise ValueError("lookup output unavailable")
             except (ValueError, KeyError, TypeError, UnicodeError):
