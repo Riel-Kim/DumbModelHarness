@@ -329,6 +329,16 @@ class Advice(unittest.TestCase):
             self.assertEqual(find_context(s,'needle',remaining=300,radius=radius),
                              (expected,len(expected.encode('utf-8'))))
 
+    def test_labeled_lookup_fallback_skips_hit_that_no_longer_fits(self):
+        s, _ = fixture({'a.txt': (b'needle ' + b'x' * 200 + b'\n') * 6
+                         + b'needle first\nneedle z\n'})
+        labels = {('a.txt', 6): 'v0:s' + '9' * 200, ('a.txt', 7): 'v0:s2'}
+        text, charged = find_context(s, 'needle', remaining=240, radius=0,
+                                     span_ids=labels)
+        self.assertIn('8 [span v0:s2]: needle z', text)
+        self.assertNotIn('needle first', text)
+        self.assertLessEqual(charged, 240)
+
     def test_advisory_keeps_large_rows_independent_of_text_allowance(self):
         row = b'needle ' + b'x' * 5000 + b'\n'
         raw = row * 6 + b'needle tiny\n'

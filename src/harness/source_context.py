@@ -70,7 +70,7 @@ def _scan(snapshot,literal,path,radius,*,display_allowance=None):
     return table,matching,shortlist,total_matches,oversize_hits,skipped,total_matches>last_seed_match_count
 
 
-def _fallback_context(snapshot,literal,path,radius,room,after,primary):
+def _fallback_context(snapshot,literal,path,radius,room,after,primary,span_ids=None):
     """First later hit that fits as a whole singleton; search only the suffix.
 
     The first full scan already established counts and complete header cost.
@@ -101,7 +101,9 @@ def _fallback_context(snapshot,literal,path,radius,room,after,primary):
             row = (line,offset+a,offset+z,literal in line)
             if seed is not None:
                 rows[pair]=row
-            elif row[3] and label+len(str(i+1))+2+b-a<=room:
+            elif row[3] and (label+len(str(i+1))+2+b-a
+                             + (len(f" [span {span_ids[p,i]}]".encode("utf-8"))
+                                if span_ids and (p,i) in span_ids else 0))<=room:
                 seed=pair
                 rows=dict(past)
                 rows[pair]=row
@@ -154,7 +156,7 @@ def find_context(snapshot, literal, *, remaining, path=None, radius=2, span_ids=
     seeds = [pair for pair in shortlist if pair in shown]
     if not shown and len(shortlist)==MAX_HITS and has_later and initial[1]<cap:
         table,matching,pair = _fallback_context(snapshot,literal,path,radius,
-            cap-initial[1],shortlist[-1],table)
+            cap-initial[1],shortlist[-1],table,span_ids)
         if pair is not None:
             admit(pair)
             if pair in shown:
