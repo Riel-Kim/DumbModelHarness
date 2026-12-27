@@ -10,6 +10,7 @@ import sys
 import unittest
 from unittest import mock
 from harness import portable, structured_render as codec, workspace as ws
+from harness.contract import Contract, Source
 
 ROOT=Path(__file__).resolve().parents[1]
 def packed(x):return json.dumps(x,ensure_ascii=True).encode("ascii")
@@ -192,6 +193,70 @@ class StructuredPolicyTests(unittest.TestCase):
         invalid=copy.deepcopy(b);invalid["policy"]["shapes"]["spare"]="invalid-shape"
         with self.assertRaisesRegex(ValueError,"unknown shape"):
             run("frame",invalid)
+
+    def test_owner_wording_preserves_repo_case_binding(self):
+        b=base()
+        approval="Use the sample check as acceptance."
+        repo_text="Reference characterization for the sample case."
+        wording="Keep the sample's stable output."
+        check=("# "+repo_text+"\nprint('stable')\n").encode("ascii")
+        b["files"]["check.py"]={"base64":base64.b64encode(check).decode(),"mode":0o444}
+        b["contract"]["scope"]["read_paths"].append("check.py")
+        b["contract"]["sources"] += [
+            dict(id="approve",origin="owner",text=approval),
+            dict(id="reference",origin="repo",text=repo_text,locator="check.py:1",approved_by="approve")]
+        # These are declared expected-case data. No case script is executed.
+        case=dict(id="sample",kind="preserve",argv=["python","check.py"],source_id="reference",
+                  stdout="stable\n",exit_code=0,required=True)
+        b["contract"]["cases"]=[case]
+        before=copy.deepcopy(b);initial=snapshot(b)
+        original=Contract.from_dict(b["contract"])
+        first=run("frame",b)
+        public_case=dict(id="sample",kind="preserve",argv=["python","check.py"],stdin="",
+                         stdout="stable\n",stderr=None,exit_code=0,compare="exact",required=True)
+        expected=dict(intent=original.intent,owners={"approve":approval},cases=[public_case])
+        self.assertEqual([m["role"] for m in first["messages"]],["system","user"])
+        old_rows=first["messages"][1]["content"].split("\n")
+        self.assertEqual(json.loads(old_rows[0]),expected)
+        self.assertEqual(first["contract"],original.digest)
+        self.assertTrue(all(repo_text not in m["content"] for m in first["messages"]))
+
+        revised=original.revise(sources=[Source("public","owner",wording)])
+        self.assertEqual(revised.parent_digest,original.digest)
+        self.assertNotEqual(revised.digest,original.digest)
+        self.assertEqual((revised.intent,revised.scope,revised.cases,revised.sources[:-1]),
+                         (original.intent,original.scope,original.cases,original.sources))
+        data={**b,"contract":json.loads(revised.canonical_json())}
+        self.assertEqual(Contract.from_dict(data["contract"]),revised)
+        frame=run("frame",data)
+        self.assertEqual(frame["contract"],revised.digest)
+        self.assertEqual((frame["base"],frame["policy_digest"]),(first["base"],first["policy_digest"]))
+        rows=frame["messages"][1]["content"].split("\n")
+        expected["owners"]["public"]=wording
+        self.assertEqual(json.loads(rows[0]),expected)
+        self.assertEqual(frame["messages"][0],first["messages"][0])
+        self.assertEqual(rows[1:],old_rows[1:])
+        self.assertTrue(all(repo_text not in m["content"] for m in frame["messages"]))
+
+        req={**data,"base_digest":frame["base"],"contract_digest":frame["contract"],
+             "policy_digest":frame["policy_digest"]}
+        with self.assertRaisesRegex(ValueError,"stale or missing"):
+            run("propose",{**req,"contract_digest":first["contract"],"action":action(True)})
+        proposal=run("propose",{**req,"action":action(True),"include_rollback":True})
+        self.assertEqual((proposal["status"],proposal["policy_receipt"]["status"],proposal["observed_checks"]),
+                         ("unverified","within_policy",0))
+        self.assertFalse(proposal["project_execution"]);self.assertFalse(proposal["original_written"])
+        self.assertFalse(proposal["host_tree_attested"])
+        self.assertEqual(proposal["policy_receipt"]["contract"],revised.digest)
+        changed=ws.apply_patch(initial,proposal["diagnostic_patch"])
+        target=initial.files["prefs.json"]
+        self.assertEqual(changed.files["prefs.json"],ws.FileEntry(target.data.replace(b"false",b"true",1),target.mode))
+        self.assertEqual(changed.files["check.py"],initial.files["check.py"])
+        self.assertEqual(ws.apply_patch(changed,proposal["rollback_patch"]),initial)
+        inspected=run("inspect",{**req,"patch":proposal["diagnostic_patch"]})
+        self.assertEqual(inspected["policy_receipt"],proposal["policy_receipt"])
+        self.assertEqual(b,before)
+        self.assertEqual(snapshot(data),initial)
 
     def test_guards_and_v1_do_not_mix(self):
         b=bound(base())

@@ -42,6 +42,7 @@ ROSTER = (
     'test_structured_policy.StructuredPolicyTests.test_integer_feasibility_uses_addressed_formats_and_preserves_unused_shapes',
     'test_structured_policy.StructuredPolicyTests.test_real_cli_json_and_toml',
     'test_structured_policy.StructuredPolicyTests.test_real_cli_toml_horizontal_table_whitespace',
+    'test_structured_policy.StructuredPolicyTests.test_owner_wording_preserves_repo_case_binding',
     'test_structured_policy.StructuredPolicyTests.test_shape_metadata_closed_explicit_allowed',
     'test_structured_policy.StructuredPolicyTests.test_true_is_not_one',
     'test_structured_frame.StructuredFrame.test_byte_limit_not_character_limit_and_never_clips',
@@ -191,7 +192,7 @@ def test_ids(group):
 def run_roster():
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromNames(ROSTER)
-    if loader.errors or len(ROSTER) != 99 or len(set(ROSTER)) != 99:
+    if loader.errors or len(ROSTER) != 100 or len(set(ROSTER)) != 100:
         raise SystemExit("Invalid reviewed portable roster")
     if tuple(test_ids(suite)) != ROSTER:
         raise SystemExit("Portable test discovery did not match the exact reviewed roster")
