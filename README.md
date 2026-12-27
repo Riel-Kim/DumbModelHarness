@@ -12,7 +12,7 @@ Python 3.11+ and its standard library are sufficient for the static features. Fr
 python3 -B examples/structured-settings/demo.py
 ```
 
-The demo permits an explicitly approved Boolean field and rejects an invented extra field. It prints a policy result and **unverified** behavioral status. It does not run the example program, invoke a model, or write the input source.
+The demo proposes adding `"export": {"type":"boolean"}` under `features` in a sample settings document. It prints the diagnostic diff, the policy result, and **unverified** behavioral status. An unapproved `description` member is refused. It does not run the example program, invoke a model, or write the input source.
 
 Try the portable interface with a self-contained example bundle:
 

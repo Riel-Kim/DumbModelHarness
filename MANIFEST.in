@@ -1,4 +1,5 @@
 # Source distribution only: keep the documented examples, tests, and linked docs usable.
+include .github/ISSUE_TEMPLATE/bug_report.md
 include .github/ISSUE_TEMPLATE/experiment.md
 include ACCEPTANCE.md
 include CONTRIBUTING.md
