@@ -11,7 +11,7 @@ The demo exercises the real portable CLI. It obtains a frame, checks a legitimat
 
 ## Owner contract and model action
 
-An opt-in portable bundle uses `schema: 2`, the same `contract` and `files` as v1, and an additional `policy`:
+An opt-in portable bundle uses `schema: 2`, the same `contract` and `files` encoding as v1, and an additional `policy`. V2 does not support explicit `scope.edit_regions` byte-region grants; do not remove an existing grant restriction to make a v2 request work. The additional `policy` has this form:
 
 ```json
 {"version":1,"files":{"settings.json":"json"},"shapes":{"flag":{"object":{"type":{"const":"boolean"}}}},"rules":[{"file":"settings.json","path":["features","export"],"op":"add","shape":"flag"}]}
