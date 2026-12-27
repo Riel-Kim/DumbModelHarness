@@ -97,6 +97,7 @@ A passing static policy is not a behavioral test. A passing future behavioral ch
 ## Features available today
 
 - Portable frame/propose/inspect adapters and Linux scoped snapshot capture.
+- Opt-in [bounded local-model static attempt](docs/static-model-attempt.md) on Linux; diagnostic proposals only, no execution or verified delivery.
 - Explicit structured JSON and limited TOML policy edits.
 - User-owned choice resolution, approved change obligations, read-only context discovery, exact anchor and line-range edits, and static diff replay.
 - In-memory patch construction and rejection of stale scope, ambiguous text and unauthorized edits.

@@ -435,7 +435,7 @@ def unissued_catalog(spans, shown):
     return {"unissued_spans": catalog} if catalog else {}
 
 
-def diagnostic(base, contract, reads, *, anchored=False, all_spans=False, action=None, expected_base=None, expected_contract=None, proposal_only=False, observation=None,large_view=False,symbol_leads=True,line_ranges=False):
+def diagnostic(base, contract, reads, *, anchored=False, all_spans=False, action=None, expected_base=None, expected_contract=None, proposal_only=False, observation=None,large_view=False,symbol_leads=True,line_ranges=False,_frame_out=None):
     """Offline exchange. Caller explicitly requests a diagnostic, never a verification."""
     if q:=contract.next_question():
         return _answer("needs_decision",q,base,contract,"not_executed",observed_checks=0)
@@ -531,6 +531,8 @@ def diagnostic(base, contract, reads, *, anchored=False, all_spans=False, action
         result["reads_for_proposal"]=[] if all_spans else sorted(shown-{next(iter(spans))})
     if leads: result["source_leads"]=leads
     if action is None:
+        if _frame_out is not None:
+            _frame_out.append(frame)
         return {**result, "messages":frame.messages(), "shown":sorted(shown),**({"line_view_ids":sorted(issued)} if issued else {}),
                 **(unissued_catalog(spans,shown) if proposal_only else {})}
     proposal = anchors.parse_action(action,**({"allow_ranges":True} if issued else {})) if anchored else wire.parse_action(action)

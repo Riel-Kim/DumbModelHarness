@@ -44,7 +44,7 @@ def _args(argv):
     subs.add_parser("intent",help="review an owner decision; intent --help for options")
     portable = subs.add_parser("portable",help="static source bundle from stdin; no host file access")
     portable.add_argument("operation",choices=("frame","propose","inspect"))
-    for action in ("check","inspect","run","frame","propose","capture","find","diff-frame","import-diff"):
+    for action in ("check","inspect","run","attempt","frame","propose","capture","find","diff-frame","import-diff"):
         sub = subs.add_parser(action)
         sub.add_argument("--repo",required=True,type=Path,help="input project (read-only)")
         sub.add_argument("--contract",required=True,type=Path,help="trusted, owner-provided JSON contract")
@@ -107,6 +107,9 @@ def _args(argv):
                 sub.add_argument("--contract-digest",required=True)
                 sub.add_argument("--from-patch",type=Path,help="resume from the patch in a measured repair frame")
                 sub.add_argument("--candidate-digest",help="required with --from-patch; unchanged captured candidate")
+        elif action=="attempt":
+            sub.add_argument("--endpoint",required=True,help="explicit loopback /v1 model endpoint; static diagnostic only")
+            sub.add_argument("--model",required=True,help="single local model ID; not proof of model weights")
         elif action=="run":
             sub.add_argument("--retain-read-windows",action="store_true",help="reissue previously paid unchanged source windows under fresh revision IDs; existing frame/read limits apply")
             sub.add_argument("--unified-diffs",action="store_true",help="also accept raw unified diffs for completely shown writable files; scoped numeric hunk metadata recovery only")
@@ -162,7 +165,7 @@ def main(argv=None):
         env = sandbox.backend
         # Stop at an explicit material decision before assembling any proposal frame,
         # reading an action, or setting up a measured frame. Find/inspect stay read-only.
-        if args.command in ("frame","propose","diff-frame","import-diff","run","check","capture") and (q:=contract.next_question()):
+        if args.command in ("frame","propose","diff-frame","import-diff","run","attempt","check","capture") and (q:=contract.next_question()):
             _emit(engine._answer("needs_decision",q,base,contract,"not_executed",observed_checks=0))
             return 4
         runtime_dir = getattr(args,"python_wasi",None)
@@ -170,6 +173,20 @@ def main(argv=None):
             # No private approval data, model work or native setup while held.
             from .python_wasi import require_execution_available
             require_execution_available()
+        if args.command == "attempt":
+            from .static_attempt import run as static_run
+            result = static_run(base,contract,LocalAdapter(args.endpoint,args.model))
+            result = delivery.validate_delivery(result,base,contract,"not_executed")
+            changed = workspace.drift(args.repo,base)
+            try:
+                contract_changed = load_contract(args.contract).digest != contract.digest
+            except (OSError,UnicodeError,ValueError):
+                contract_changed = True
+            if changed or contract_changed:
+                result = delivery.invalidate_delivery(result,"contract_changed_since_capture" if contract_changed
+                                                      else "source_changed_since_capture",changed=changed)
+            _emit(result)
+            return 0 if result.get("reason")=="diagnostic_proposal_only" else 3
         anchored = not getattr(args,"legacy_spans",False)
         chosen = getattr(args,"public_text_case",[])
         if chosen:
