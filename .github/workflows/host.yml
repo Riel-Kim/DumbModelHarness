@@ -88,7 +88,7 @@ jobs:
                    if line.strip() and not line.lstrip().startswith('#')]
           if not names or len(set(names)) != len(names):
               raise SystemExit('Empty or duplicate host test selectors')
-          expected_count = 547  # Review and update with the host selector roster.
+          expected_count = 548  # Review and update with the host selector roster.
           loader = unittest.TestLoader()
           suite = loader.loadTestsFromNames(names)
 
@@ -107,3 +107,16 @@ jobs:
                   or result.testsRun != expected_count):
               raise SystemExit('Host checks failed, skipped, or did not run the expected count')
           PY
+      - name: Inspect pinned source distribution composition (not runtime qualification)
+        if: matrix.python-version == '3.12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/sdist-venv"
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m pip install --disable-pip-version-check \
+            --require-hashes --only-binary=:all: --no-deps \
+            -r .github/sdist-build-requirements.txt
+          mkdir -p "$RUNNER_TEMP/source-dist"
+          "$RUNNER_TEMP/sdist-venv/bin/python" -m build --sdist --no-isolation \
+            --outdir "$RUNNER_TEMP/source-dist"
+          python -I .github/check-sdist.py "$RUNNER_TEMP/source-dist"
