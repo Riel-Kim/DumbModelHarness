@@ -15,6 +15,14 @@ class TestStructuredRendering(unittest.TestCase):
         self.assertEqual(after,before.replace(b'"count": 1',b'"count": 4,\r\n    "added": true'))
         self.assertEqual(decode(after,'json')['a'],{'keep':'☃','count':4,'added':True})
 
+        # An escaped existing key remains spelled as supplied, even with
+        # literal multibyte text before and after the selected nested edits.
+        before = ('{"한글":"눈", "\\u00e9" : {"값":1}, "끝":"🐧"}').encode('utf-8')
+        after = render(before,'json',[(('é','값'),'replace',2),(('é','추가'),'add','수')])
+        expected = ('{"한글":"눈", "\\u00e9" : {"값":2,"추가":"수"}, "끝":"🐧"}').encode('utf-8')
+        self.assertEqual(after,expected)
+        self.assertEqual(decode(after,'json'),{'한글':'눈','é':{'값':2,'추가':'수'},'끝':'🐧'})
+
     def test_empty_object_nested_insert_and_type_aware_noop(self):
         self.assertEqual(render(b'{"a":{}}','json',[(('a','n'),'add',1)]),b'{"a":{"n": 1}}')
         self.assertEqual(render(b'{"x":true}','json',[(('x',),'replace',1)]),b'{"x":1}')
