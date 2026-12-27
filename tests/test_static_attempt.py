@@ -116,6 +116,15 @@ class StaticAttemptTests(unittest.TestCase):
         self.assertEqual(report["reason"], "unverified_token_usage")
         self.assertNotIn("patch", report)
 
+    def test_attempt_refuses_output_directory_option(self):
+        with redirect_stdout(io.StringIO()), patch("sys.stderr", new=io.StringIO()) as errors:
+            with self.assertRaises(SystemExit) as caught:
+                cli._args(["attempt", "--repo", "project", "--contract", "contract.json",
+                           "--endpoint", "http://127.0.0.1:8090/v1", "--model", "fixture",
+                           "--out", "uncreated-directory"])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("unrecognized arguments: --out", errors.getvalue())
+
     @unittest.skipUnless(workspace.capture_capability().available, "requires Linux descriptor capture")
     def test_cli_local_adapter_dispatch_and_drift_redaction(self):
         with tempfile.TemporaryDirectory() as home:

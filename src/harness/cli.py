@@ -48,7 +48,8 @@ def _args(argv):
         sub = subs.add_parser(action)
         sub.add_argument("--repo",required=True,type=Path,help="input project (read-only)")
         sub.add_argument("--contract",required=True,type=Path,help="trusted, owner-provided JSON contract")
-        sub.add_argument("--out",type=Path,help="new output directory, strictly outside the input project")
+        if action != "attempt":
+            sub.add_argument("--out",type=Path,help="new output directory, strictly outside the input project")
         if action in ("diff-frame","import-diff"):
             sub.add_argument("--file",required=True,action="append",dest="diff_paths",help="owner-selected full writable file; repeatable; 32 KiB total with context")
             sub.add_argument("--context-file",action="append",default=[],dest="diff_context_paths",help="explicit owner-granted full read-only context file; repeatable; no edit grant")
@@ -144,7 +145,7 @@ def main(argv=None):
                    "original_written":False})
             return 3
         # Refuse first, even if the source would otherwise fail to compile.
-        if args.out:
+        if getattr(args,"out",None):
             raw_repo = args.repo.resolve(strict=True)
             output = args.out.absolute()
             if output == raw_repo or raw_repo in output.parents or output in raw_repo.parents or output.exists() or output.is_symlink():
