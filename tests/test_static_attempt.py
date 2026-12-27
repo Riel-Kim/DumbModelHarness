@@ -99,6 +99,62 @@ class StaticAttemptTests(unittest.TestCase):
         self.assertEqual(draft.files["guide.txt"], base.files["guide.txt"])
         self.assertEqual(draft.files["target.py"].data, b"v = 2\n")
 
+    def test_find_then_read_then_propose_within_owner_scope(self):
+        from harness.contract import Contract
+        contract = Contract.from_request("Update needle", read_paths=["guide.txt", "target.py"],
+                                         edit_paths=["target.py"])
+        base = workspace.Snapshot({"guide.txt": workspace.FileEntry(b"other\n", 0o644),
+                                   "target.py": workspace.FileEntry(b"needle = 1\n", 0o644)},
+                                  frozenset(["target.py"]))
+        script = Script({"action": "find", "literal": "needle"},
+                        {"action": "read", "span": "v0:s2"},
+                        {"action": "propose", "edits": [
+                            {"span": "v0:s2", "old": "needle = 1", "new": "needle = 2"}]})
+        with patch.object(verify, "baseline", side_effect=AssertionError("no target execution")), \
+             patch.object(verify, "verify", side_effect=AssertionError("no target execution")):
+            report = static_attempt.run(base, contract, script)
+        self.assertEqual((report["reason"], report["calls"], report["reads"]),
+                         ("diagnostic_proposal_only", 3, 2))
+        self.assertGreater(report["lookup_bytes"], 0)
+        self.assertIn('"action":"find"', script.frames[0][0].messages()[0]["content"])
+        self.assertIn("needle = 1", script.frames[1][0].messages()[1]["content"])
+        self.assertNotIn('"action":"find"', script.frames[1][0].messages()[0]["content"])
+        self.assertIn("needle = 1", script.frames[2][0].messages()[1]["content"])
+        self.assertEqual(workspace.apply_patch(base, report["diagnostic_patch"]).files["target.py"].data,
+                         b"needle = 2\n")
+        self.assertEqual(base.files["target.py"].data, b"needle = 1\n")
+        self.assertNotIn("patch", report)
+
+    def test_find_cannot_search_outside_owner_scope_or_reuse_read_budget(self):
+        from harness.contract import Contract
+        contract = Contract.from_request("Update x", read_paths=["guide.txt", "target.py"],
+                                         edit_paths=["target.py"])
+        base = workspace.Snapshot({"guide.txt": workspace.FileEntry(b"private data\n", 0o644),
+                                   "target.py": workspace.FileEntry(b"x = 1\n", 0o644)},
+                                  frozenset(["target.py"]))
+        for action in ({"action": "find", "literal": "x", "path": "secret.txt"},
+                       {"action": "find", "literal": "x", "radius": 100}):
+            with self.subTest(action=action):
+                script = Script(action)
+                report = static_attempt.run(base, contract, script)
+                self.assertEqual(report["reason"], "lookup_not_authorized_or_invalid")
+                self.assertEqual(report["reads"], 1)
+                self.assertEqual(report["lookup_bytes"], 0)
+                self.assertNotIn("private data", json.dumps(report))
+                self.assertNotIn("diagnostic_patch", report)
+        script = Script({"action": "find", "literal": "x"},
+                        {"action": "find", "literal": "private"})
+        report = static_attempt.run(base, contract, script)
+        self.assertEqual(report["reason"], "lookup_budget")
+        self.assertEqual((report["reads"], report["calls"]), (1, 2))
+        self.assertNotIn("diagnostic_patch", report)
+        script = Script({"action": "find", "literal": "private"},
+                        {"action": "propose", "edits": [
+                            {"span": "v0:s1", "old": "private data", "new": "changed"}]})
+        report = static_attempt.run(base, contract, script)
+        self.assertEqual(report["reason"], "static_proposal_rejected")
+        self.assertNotIn("diagnostic_patch", report)
+
     def test_no_dispatch_for_material_obligation_or_owner_choice(self):
         qualified = self.contract.revise(change_obligations=["example"])
         script = Script(self.propose())

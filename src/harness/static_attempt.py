@@ -3,7 +3,8 @@ from dataclasses import asdict
 import json
 import time
 
-from . import engine, model
+from . import engine, model, workspace
+from .source_context import find_context, MAX_BYTES as MAX_FIND_BYTES
 
 MAX_CALLS = 3
 MAX_READS = 2
@@ -19,7 +20,7 @@ def run(base, contract, adapter):
               "base": base.digest, "contract": contract.digest, "environment": "not_executed",
               "configured_model": adapter.model, "model_identity": "local_server_claim_only",
               "observed_checks": 0, "project_execution": False, "original_written": False,
-              "calls": 0, "reads": 0, "attempts": []}
+              "calls": 0, "reads": 0, "lookup_bytes": 0, "attempts": []}
     if contract.next_question():
         report.update(status="needs_decision", reason="owner_decision_required")
         return report
@@ -28,6 +29,9 @@ def run(base, contract, adapter):
         return report
     deadline = time.monotonic() + MAX_SECONDS
     reads = []
+    read_actions = 0
+    lookups = 0
+    lookup = None
     charged = 0
     for number in range(1,MAX_CALLS+1):
         if time.monotonic() >= deadline:
@@ -35,13 +39,16 @@ def run(base, contract, adapter):
             break
         frames = []
         try:
-            frame_result = engine.diagnostic(base,contract,reads,anchored=True,_frame_out=frames)
+            frame_result = engine.diagnostic(base,contract,reads,anchored=True,_frame_out=frames,
+                                             _lookup=lookup,
+                                             _allow_find=lookups == 0 and read_actions < MAX_READS)
         except (ValueError,model.ModelError):
             report["reason"] = "diagnostic_frame_unavailable"
             break
         if frame_result.get("reason") != "diagnostic_frame" or len(frames) != 1:
             report["reason"] = "diagnostic_frame_unavailable"
             break
+        lookup = None
         remaining = min(MAX_INPUT,MAX_TOKENS-charged-MAX_OUTPUT)
         if remaining < 1:
             report["reason"] = "token_budget"
@@ -74,9 +81,30 @@ def run(base, contract, adapter):
         if action["action"] == "decline":
             report["reason"] = "model_declined"
             break
+        if action["action"] == "find":
+            if not frames[0].allow_find or read_actions >= MAX_READS:
+                report["reason"] = "lookup_budget"
+                break
+            read_actions += 1
+            report["reads"] = read_actions
+            lookups += 1
+            try:
+                read_view = workspace.Snapshot(
+                    {path: base.files[path] for path in contract.read_paths}, frozenset())
+                lookup, size = find_context(
+                    read_view, action["literal"], path=action.get("path"),
+                    radius=action.get("radius", 2), remaining=MAX_FIND_BYTES)
+                if not lookup:
+                    raise ValueError("lookup output unavailable")
+            except (ValueError, KeyError, TypeError, UnicodeError):
+                report["reason"] = "lookup_not_authorized_or_invalid"
+                break
+            report["lookup_bytes"] += size
+            event["lookup_bytes"] = size
+            continue
         if action["action"] == "read":
             key = action["span"]
-            if key in frame_result["shown"] or key in reads or len(reads) >= MAX_READS:
+            if key in frame_result["shown"] or key in reads or read_actions >= MAX_READS:
                 report["reason"] = "read_budget_or_duplicate"
                 break
             try:
@@ -88,7 +116,8 @@ def run(base, contract, adapter):
                 report["reason"] = "read_not_authorized"
                 break
             reads.append(key)
-            report["reads"] = len(reads)
+            read_actions += 1
+            report["reads"] = read_actions
             continue
         if action["action"] != "propose":
             report["reason"] = "unsupported_action"

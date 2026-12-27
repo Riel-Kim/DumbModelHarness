@@ -435,7 +435,7 @@ def unissued_catalog(spans, shown):
     return {"unissued_spans": catalog} if catalog else {}
 
 
-def diagnostic(base, contract, reads, *, anchored=False, all_spans=False, action=None, expected_base=None, expected_contract=None, proposal_only=False, observation=None,large_view=False,symbol_leads=True,line_ranges=False,_frame_out=None):
+def diagnostic(base, contract, reads, *, anchored=False, all_spans=False, action=None, expected_base=None, expected_contract=None, proposal_only=False, observation=None,large_view=False,symbol_leads=True,line_ranges=False,_frame_out=None,_lookup=None,_allow_find=False):
     """Offline exchange. Caller explicitly requests a diagnostic, never a verification."""
     if q:=contract.next_question():
         return _answer("needs_decision",q,base,contract,"not_executed",observed_checks=0)
@@ -459,7 +459,8 @@ def diagnostic(base, contract, reads, *, anchored=False, all_spans=False, action
             evidence,shown,_,leads=guided(base,contract,observation,spans,shown,spare_reads=0 if all_spans else max(0,2-len(reads)))
     spans,shown,issued,alias=complete_line_views(base,base,contract,spans,shown,0,anchored=anchored,line_ranges=line_ranges,all_spans=all_spans,large_view=large_view)
     def render(visible, views):
-        return make_frame(contract,spans,visible,evidence,anchored=anchored,proposal_only=proposal_only,owner_regions=owner_regions,complete_alias=alias,owner_full_label=all_spans and not line_ranges,**({"issued":views} if views else {}))
+        signal={"source_lookup":_lookup} if _lookup is not None else evidence
+        return make_frame(contract,spans,visible,signal,anchored=anchored,proposal_only=proposal_only,allow_find=_allow_find if action is None else False,owner_regions=owner_regions,complete_alias=alias,owner_full_label=all_spans and not line_ranges,**({"issued":views} if views else {}))
     frame = None
     selected=[]
     # Retain the default read-only context. Select only already authorized,
