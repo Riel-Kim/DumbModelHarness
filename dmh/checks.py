@@ -420,6 +420,103 @@ def _result(errors, warnings, ratios, font_observation=None):
     return result
 
 
+def _subject_copy(node, excluded):
+    """Source-visible text without independently checked action subtrees."""
+    if node.hidden or node.order in excluded:
+        return ""
+    parts = []
+    for child in node.parts:
+        if isinstance(child, str):
+            parts.append(child)
+        elif child.order in excluded:
+            parts.append(" ")
+        else:
+            value = _subject_copy(child, excluded)
+            if child.tag in _BLOCK or child.tag == "br":
+                parts.extend((" ", value, " "))
+            else:
+                parts.append(value)
+    return "".join(parts)
+
+
+def _subject_positions(text, phrase):
+    """Literal normalized phrase boundaries, streamed rather than accumulated."""
+    if not phrase:
+        return
+    pos = 0
+    while True:
+        i = text.find(phrase, pos)
+        if i < 0:
+            return
+        j = i + len(phrase)
+        if ((i == 0 or not (text[i - 1].isalnum() and phrase[0].isalnum()))
+                and (j == len(text) or not (text[j].isalnum() and phrase[-1].isalnum()))):
+            yield i, j
+        pos = i + 1
+
+
+def _subject_label_check(page, hero, brief, recipe, errors):
+    """Actual producer role check for the opted-in brief, not the common gate.
+
+    No marker requirement is added to the ordinary direct evaluator. Here
+    the compiler's dedicated role must match its selected show/omit knob;
+    separately count residual label text after accounting for locked copy.
+    """
+    label = _normal(brief["copy"].get("hero_subject_label", ""))
+    if not label:
+        return  # exact legacy behavior
+    show = recipe["hero"]["knobs"]["subject_label"] == "show"
+    marked = [n for n in page.nodes if n.attrs.get("data-role") == "subject-label"]
+    if len(marked) != int(show):
+        errors.append(_issue("subject_label_count", "subject label role does not match selected show/omit", "hero"))
+    elif show:
+        node = marked[0]
+        headings = [n for n in _walk(hero) if not n.hidden and _heading_level(n) == 1]
+        ancestor = node.parent
+        # Match the scoped noninteractive label rule through enclosing
+        # containers, including the hero itself. No global attribute rule.
+        while ancestor is not None:
+            if (ancestor.tag in {"a", "button"}
+                    or (_inside(ancestor, hero) and (ancestor.tag == "article" or _heading_level(ancestor) is not None))
+                    or any(key in ancestor.attrs for key in ("href", "tabindex", "contenteditable"))
+                    or bool(set((ancestor.attrs.get("role") or "").lower().split()) & {"link", "button"})):
+                break
+            ancestor = ancestor.parent
+        if (node.tag != "p" or node.hidden or node.children or node.visible_text() != label
+                or not _inside(node, hero) or node is hero or ancestor is not None
+                or any(key in node.attrs for key in ("href", "tabindex", "contenteditable"))
+                or bool(set((node.attrs.get("role") or "").lower().split()) & {"link", "button"})
+                or len(headings) != 1 or node.order >= headings[0].order):
+            errors.append(_issue("subject_label_role", "expected one exact noninteractive label before H1", "hero"))
+
+    # Other locked text can legitimately contain the subject as a substring.
+    # Account for it once in each supplied role, not a global subject
+    # whitelist. Act on actual ordinary markup text, not generated CSS.
+    excluded = {n.order for n in _walk(hero) if not n.hidden and n.tag == "a"}
+    remainder = _normal(_subject_copy(page.root, excluded))
+    owned = [_normal(value) for key, value in brief["copy"].items()
+             if key != "hero_subject_label" and _normal(value)]
+    for entry in brief["evidence"]:
+        owned.extend(_evidence_strings(entry))
+    if recipe["hero"]["variant"] == "facts":
+        owned.extend(_evidence_strings(brief["evidence"][0]))
+        owned.append("From the details below" if brief["locale"] == "en" else "아래 상세 정보에서")
+    for phrase in sorted(owned, key=len, reverse=True):
+        span = next(_subject_positions(remainder, phrase), None)
+        if span is None:
+            errors.append(_issue("subject_label_association", "locked text cannot be separated from subject label", "hero"))
+            return
+        i, j = span
+        remainder = remainder[:i] + " " * (j - i) + remainder[j:]
+    count = 0
+    for _ in _subject_positions(remainder, label):
+        count += 1
+        if count > int(show):
+            break  # only 0/1 is eligible; do not accumulate repeated text
+    if count != int(show):
+        errors.append(_issue("subject_label_count", "unexpected extra or missing subject-label text", "hero"))
+
+
 def static_check(brief, recipe, html):
     """Check actual markup against locked roles; success is static only."""
     errors, warnings = [], []
@@ -611,6 +708,8 @@ def static_check(brief, recipe, html):
             if len(_match_units(hero, value)) < count:
                 errors.append(_issue("fact_excerpt", "missing actual supplied fact excerpt", "hero"))
                 break
+
+    _subject_label_check(page, hero, brief, recipe, errors)
 
     # The locked content slots above are hard checks.  Unmapped authored
     # prose is only a review warning, not a purported factuality classifier.

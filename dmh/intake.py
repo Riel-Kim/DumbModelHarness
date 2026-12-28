@@ -20,7 +20,7 @@ from .evaluation import _requirements
 
 _BRIEF = {"schema", "id", "locale", "goal", "subject", "audience", "copy",
           "actions", "assets", "evidence", "constraints"}
-_COPY = {"headline", "lead", "adjacent_heading", "adjacent_lead"}
+_COPY = {"headline", "lead", "adjacent_heading", "adjacent_lead", "hero_subject_label"}
 _CONSTRAINTS = {"allow_media", "tone", "preserve_marker_scope", "allow_ornament", "font_pack"}
 _ACTION = {"id", "label", "href"}
 _EVIDENCE = {"id", "title", "body", "label", "asset_id"}
@@ -182,6 +182,8 @@ def inspect_intake(partial: dict, *, origin: str = "owner", requirements: dict |
         copy = _object(b.get("copy", {}), _COPY, "brief.copy")
         b["copy"] = copy
         _add_missing(copy, {"headline", "adjacent_heading"}, "brief.copy.", content)
+        if "hero_subject_label" in copy and _needed(copy["hero_subject_label"]):
+            content.append("brief.copy.hero_subject_label")
         copy.setdefault("lead", "")
         adjacent_lead_supplied = "adjacent_lead" in copy
         copy.setdefault("adjacent_lead", "")

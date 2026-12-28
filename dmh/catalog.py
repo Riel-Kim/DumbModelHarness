@@ -614,6 +614,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             continue
         hk = region_knobs("hero", h[0])
         ak = region_knobs("adjacent", a[0])
+        if "hero_subject_label" in brief["copy"]:
+            hk["subject_label"] = "show"  # the exact owner-approved, optional display role
         if h[0] == "intro_panorama":
             hk["intro_mode"] = panorama_mode
         if h == ("axis_stack", "ornament"):

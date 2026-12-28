@@ -1290,11 +1290,33 @@ def _actions(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     return '<div class="dmh-actions" data-role="actions">' + "".join(parts) + "</div>"
 
 
+_SUBJECT_LABEL_CSS = """
+[data-dmh-root] .dmh-claim .dmh-subject-label {
+  max-width:100%;
+  font-size:clamp(.96rem,1.1vw,1.08rem);
+  line-height:1.4;
+  letter-spacing:normal;
+  text-transform:none;
+  overflow-wrap:anywhere;
+}
+"""
+
+
+def _headline(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
+    """The one headline path; owner approval is a separate exact text role."""
+    copy = brief["copy"]
+    label = ""
+    if recipe["hero"]["knobs"].get("subject_label") == "show":
+        # Reuse the ordinary label role (including the pinned font weight),
+        # not an all-caps decorative eyebrow or the metadata-only subject.
+        label = _paragraph(copy["hero_subject_label"], "dmh-label dmh-subject-label", "subject-label")
+    return label + f'<h1 id="dmh-title" data-role="headline">{_e(copy["headline"])}</h1>'
+
+
 def _claim(brief: dict[str, Any], recipe: dict[str, Any], include_lead: bool) -> str:
     copy = brief["copy"]
     return (
-        '<div class="dmh-claim">'
-        f'<h1 id="dmh-title" data-role="headline">{_e(copy["headline"])}</h1>'
+        '<div class="dmh-claim">' + _headline(brief, recipe)
         + (_paragraph(copy["lead"], "dmh-lead", "lead") if include_lead else "")
         + _actions(brief, recipe)
         + "</div>"
@@ -1330,9 +1352,8 @@ def _panorama(brief: dict[str, Any], recipe: dict[str, Any],
         introduction = _claim(brief, recipe, True)
     else:
         introduction = (
-            '<div class="dmh-claim">'
-            f'<h1 id="dmh-title" data-role="headline">{_e(brief["copy"]["headline"])}</h1>'
-            '</div><div class="dmh-panorama-decision">'
+            '<div class="dmh-claim">' + _headline(brief, recipe)
+            + '</div><div class="dmh-panorama-decision">'
             + _paragraph(brief["copy"]["lead"], "dmh-lead", "lead")
             + _actions(brief, recipe) + "</div>"
         )
@@ -1389,9 +1410,8 @@ def _hero(brief: dict[str, Any], recipe: dict[str, Any],
             # Heading first, then explanatory copy and actual actions in
             # the decision column. The same reading order survives reflow.
             main = (
-                '<div class="dmh-claim">'
-                f'<h1 id="dmh-title" data-role="headline">{_e(brief["copy"]["headline"])}</h1>'
-                '</div><div class="dmh-secondary-slot">'
+                '<div class="dmh-claim">' + _headline(brief, recipe)
+                + '</div><div class="dmh-secondary-slot">'
                 + _paragraph(brief["copy"]["lead"], "dmh-lead", "lead")
                 + _actions(brief, recipe) + "</div>"
             )
@@ -1527,6 +1547,8 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
         + _hero(brief, recipe, assets) + _adjacent(brief, recipe, assets) + "</main>"
     )
     stylesheet = _CSS
+    if recipe["hero"]["knobs"].get("subject_label") == "show":
+        stylesheet += _SUBJECT_LABEL_CSS
     if recipe["hero"]["layout"] == "intro_panorama":
         stylesheet += _PANORAMA_CSS
     if (recipe["adjacent"]["layout"] == "evidence_grid"
