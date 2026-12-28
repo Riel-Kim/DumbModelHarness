@@ -14,8 +14,8 @@ MAX_CATALOG_BYTES = 64 * 1024
 # Actual first-slice implementation allowlist, not the full research inventory.
 _VARIANTS = {
     "hero": {
-        "axis_stack": {"text", "image"},
-        "split": {"text", "image", "facts"},
+        "axis_stack": {"text", "image", "ornament"},
+        "split": {"text", "image", "facts", "ornament"},
         "intro_panorama": {"image"},
     },
     "adjacent": {
@@ -37,6 +37,7 @@ _TREATMENTS = {
     "editorial_type": {"hero", "adjacent"},
     "quiet_seam": {"adjacent"},
     "ink_outline": {"hero", "adjacent"},
+    "semantic_ornament": {"hero"},
 }
 
 
@@ -135,8 +136,19 @@ def load_catalog(path: str | Path | None = None) -> dict:
             not isinstance(key, str) or key in seen or key not in _TREATMENTS
             or not _plain_list(record["targets"]) or not set(record["targets"]) <= _TREATMENTS[key]
             or not _plain_list(record["evidence_ids"]) or not _plain_list(record["observed"])
-            or record["params"] != {}
         ):
+            raise ContractError("catalog invalid treatment")
+        if key == "semantic_ornament":
+            _params(record["params"], {"form", "relief", "repeats"}, "semantic_ornament")
+            p = record["params"]
+            if (
+                "values" not in p["form"] or not set(p["form"]["values"]) <= {"fold", "weave"}
+                or "values" not in p["relief"] or not set(p["relief"]["values"]) <= {"contour", "layered"}
+                or p["repeats"].get("unit") != "count"
+                or not 3 <= p["repeats"]["min"] <= p["repeats"]["max"] <= 5
+            ):
+                raise ContractError("catalog ornament params exceed implemented domains")
+        elif record["params"] != {}:
             raise ContractError("catalog invalid treatment")
         seen.add(key)
     if not isinstance(data["deferred"], list) or len(data["deferred"]) > 32:
@@ -200,6 +212,11 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         for region, records in catalog["regions"].items()
     }
     treatments = {x["id"]: set(x["targets"]) for x in catalog["treatments"]}
+    ornament_params = next(
+        (x["params"] for x in catalog["treatments"] if x["id"] == "semantic_ornament" and "hero" in x["targets"]),
+        {},
+    )
+    ornament_forms = ornament_params.get("form", {}).get("values", ())
     evidence = brief["evidence"]
     permitted_assets = brief["assets"] if brief["constraints"]["allow_media"] else []
     assets = [x for x in permitted_assets if x["alt"].strip()]
@@ -282,14 +299,36 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
     else:
         add("adjacent", adjacent, "split", "text")
 
-    if not heroes or not adjacent:
+    # Two intentionally distinct compositions, not color-only variations.
+    # File media permission remains independent of decorative permission.
+    # The brief does not declare required imagery; controllers prequalify
+    # owner obligations before exposing a packet. Keep genuine image options.
+    ornament_heroes = []
+    if brief["constraints"].get("allow_ornament", False):
+        for layout, form in (("split", "weave"), ("axis_stack", "fold")):
+            if supports("hero", layout, "ornament") and form in ornament_forms:
+                if layout == "axis_stack":
+                    values = regions["hero"][layout]["params"]["content_align"].get("values")
+                    if type(values) is not list or not set(values) <= {"center", "start"}:
+                        raise ContractError("catalog ornament axis_stack content_align requires the implemented enum")
+                    if "center" not in values:
+                        continue
+                ornament_heroes.append((layout, "ornament"))
+
+    if not (heroes or ornament_heroes) or not adjacent:
         output["status"] = "unsupported"
         add_reason(
             "NO_COMPATIBLE_LAYOUT",
             "The selected development catalog has no compatible "
-            + ("hero" if not heroes else "adjacent") + " variant.",
+            + ("hero" if not (heroes or ornament_heroes) else "adjacent") + " variant.",
         )
         return output
+
+    if ornament_heroes:
+        for reason in output["reasons"]:
+            if reason["tag"] == "TEXT_LED":
+                reason["detail"] = "No permitted file media is selected; copy and evidence remain the only meaningful content."
+        add_reason("ORNAMENT_OPT_IN", "Optional native decorative folds or weave, not factual imagery or evidence.")
 
     def region_knobs(region: str, layout: str) -> dict:
         return {k: value["default"] for k, value in regions[region][layout]["params"].items()}
@@ -305,17 +344,29 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
             include("subject_slot", "hero")
         else:
             include("editorial_type", "hero")
+        if hero[1] == "ornament":
+            chosen.append({
+                "id": "semantic_ornament", "target": "hero",
+                "knobs": {
+                    "form": "weave" if hero[0] == "split" else "fold",
+                    "relief": ornament_params["relief"]["default"],
+                    "repeats": ornament_params["repeats"]["default"],
+                },
+            })
         if adj[1] == "image":
             include("subject_slot", "adjacent")
         else:
             include("quiet_seam", "adjacent")
         return chosen
 
-    # Small product (at most 6 × 5 in this slice). Greedy diversity favors a different
+    # Small ordinary product (at most 6 × 5) plus at most two native-art
+    # heroes. Greedy diversity favors a different
     # hero topology, then adjacent topology, then distinct evidence/media channel.
     # No color-only or knob-only alternatives count as variety.
     pool = [(h, a) for h in heroes for a in adjacent]
     seen_hero, seen_adj, seen_shapes, seen_channels = set(), set(), set(), set()
+    pending = list(ornament_heroes)
+    prefer_image = bool(pending and pool and heroes[0][1] == "image")
 
     def precedence(pair: tuple) -> tuple:
         h, a = pair
@@ -337,6 +388,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         ("split", "image"): "Separate claim/action and declared supplied media zones.",
         ("split", "text"): "Separate claim/action and supplied supporting text zones.",
         ("split", "facts"): "Claim/action plus a labeled supplied fact excerpt.",
+        ("split", "ornament"): "Independent native woven or folded material silhouette beside the real claim/action.",
+        ("axis_stack", "ornament"): "Protected centered claim/action with native material decoration in two flanks.",
         ("intro_panorama", "image"): "Independent intro/decision band before one declared wide original media plane.",
     }
     adjacent_reason = {
@@ -344,21 +397,29 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         "evidence_grid": "Equal independent evidence records, normal-flow reflow.",
         "split": "Paired reading zones for the supplied adjacent content.",
     }
-    while pool and len(output["choices"]) < 5:
-        pair = min(pool, key=diversity)
-        h, a = pair
-        pool.remove(pair)
+    while (pool or pending) and len(output["choices"]) < 5:
+        if pending and not prefer_image:
+            h = pending.pop(0)
+            # Choose a compatible adjoining real evidence topology. Do not
+            # invent a distinct disclosure merely to use another art form.
+            a = min(adjacent, key=lambda a: (a[0] in seen_adj, adjacent.index(a)))
+        else:
+            pair = min(pool, key=diversity)
+            h, a = pair
+            pool.remove(pair)
+            prefer_image = False
         if h[0] == "intro_panorama" and h[0] in seen_hero:
             continue  # One distinct panorama, not variants of the same wide asset.
         # Alternate variants that change only text/facts labeling within an
         # already seen physical/channel combination are not distinct plans.
-        channel = ("image" if h[1] == "image" else "fact" if h[1] == "facts" else "text",
+        channel = ("image" if h[1] == "image" else "fact" if h[1] == "facts" else "ornament" if h[1] == "ornament" else "text",
                    "image" if a[1] == "image" else "text")
         if any(
             item["recipe"]["hero"]["layout"] == h[0]
             and item["recipe"]["adjacent"]["layout"] == a[0]
             and ("image" if item["recipe"]["hero"]["variant"] == "image"
-                 else "fact" if item["recipe"]["hero"]["variant"] == "facts" else "text",
+                 else "fact" if item["recipe"]["hero"]["variant"] == "facts"
+                 else "ornament" if item["recipe"]["hero"]["variant"] == "ornament" else "text",
                  "image" if item["recipe"]["adjacent"]["variant"] == "image" else "text") == channel
             for item in output["choices"]
         ):
@@ -367,6 +428,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         ak = region_knobs("adjacent", a[0])
         if h[0] == "intro_panorama":
             hk["intro_mode"] = panorama_mode
+        if h == ("axis_stack", "ornament"):
+            hk["content_align"] = "center"
         if h[0] == "split" and h[1] == "image":
             # Prefer an intrinsic aspect in the supported interval; this is
             # not a guarantee of focal safety, which actual render must check.

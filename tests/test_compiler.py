@@ -556,5 +556,250 @@ class PanoramaCompilerTests(unittest.TestCase):
             self.assertNotIn("--dmh-panorama-wrap", html)
             self.assertEqual(hashlib.sha256(html.encode("utf-8")).hexdigest(), digest)
 
+
+class _ArtOnly(HTMLParser):
+    """Observe exact decorative descendants, including any hidden text."""
+    def __init__(self, text):
+        super().__init__(convert_charrefs=True)
+        self.depth = 0
+        self.tags = []
+        self.copy = []
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if self.depth or attrs.get("data-role") == "ornament":
+            self.depth += 1
+            self.tags.append((tag, attrs))
+
+    def handle_endtag(self, tag):
+        if self.depth:
+            self.depth -= 1
+
+    def handle_data(self, data):
+        if self.depth and data.strip():
+            self.copy.append(data)
+
+
+class OrnamentCompilerTests(unittest.TestCase):
+    """Native CSS art is opt-in and has no new meaningful content/resources."""
+
+    @staticmethod
+    def _ornament_fixture(*, layout="split", form="weave", locale="en",
+                          relief="layered", repeats=4):
+        brief = _brief(locale=locale)
+        brief["constraints"]["allow_ornament"] = True
+        recipe = _recipe(brief, hero_layout=layout, hero_variant="ornament")
+        recipe["treatments"] = [
+            {"id": "semantic_ornament", "target": "hero", "knobs": {
+                "form": form, "relief": relief, "repeats": repeats,
+            }},
+            {"id": "editorial_type", "target": "hero", "knobs": {}},
+            {"id": "quiet_seam", "target": "adjacent", "knobs": {}},
+        ]
+        return brief, recipe
+
+    def _assert_locked(self, brief, recipe, html):
+        from dmh.checks import static_check
+        tags = _Markup(html)
+        self.assertEqual([tag for tag, _ in tags.role("headline")], ["h1"])
+        self.assertEqual([tag for tag, _ in tags.role("adjacent-heading")], ["h2"])
+        self.assertEqual([a["data-action-id"] for _, a in tags.role("action")],
+                         [a["id"] for a in brief["actions"]])
+        self.assertEqual([a["href"] for _, a in tags.role("action")],
+                         [a["href"] for a in brief["actions"]])
+        self.assertEqual([a["data-evidence-id"] for _, a in tags.role("evidence")],
+                         [a["id"] for a in brief["evidence"]])
+        for name in ("image", "hero-media", "fact-excerpt"):
+            self.assertEqual(tags.role(name), [])
+        for name in ("svg", "img", "script", "iframe", "button", "input"):
+            self.assertEqual(tags.named(name), [])
+        self.assertNotIn("url(", html)
+        self.assertNotIn("https://", html)
+        art = _ArtOnly(html)
+        self.assertEqual(art.depth, 0)
+        self.assertEqual(art.copy, [])
+        self.assertTrue(art.tags)
+        self.assertTrue(all(tag in ("div", "span") for tag, _ in art.tags))
+        self.assertTrue(all(not any(k in a for k in
+                                    ("id", "src", "href", "tabindex", "aria-label"))
+                            for _, a in art.tags))
+        self.assertTrue(all(a.get("aria-hidden") == "true" for _, a in tags.role("ornament")))
+        result = static_check(brief, recipe, html)
+        self.assertEqual(result["static_status"], "pass", result["hard_errors"])
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+
+    def test_split_weave_real_locked_claim_and_alternating_crossings(self):
+        brief, recipe = self._ornament_fixture()
+        recipe["hero"]["knobs"] = {
+            "lead_weight": .48, "gap_w": .05, "media_aspect": 1.3,
+            "content_align": "center",
+        }
+        before = copy.deepcopy((brief, recipe))
+        html = compile_page(brief, recipe)
+        self.assertEqual(before, (brief, recipe))
+        self.assertEqual(html, compile_page(brief, recipe))
+        self.assertIn("dmh-hero-split dmh-variant-ornament dmh-align-center", html)
+        self.assertIn("dmh-ornament-focal dmh-art-weave-form dmh-art-layered-relief", html)
+        self.assertIn("--dmh-ornament-scene-width:100%;", html)
+        self.assertLess(html.index('data-role="headline"'), html.index('data-role="lead"'))
+        self.assertLess(html.index('data-role="lead"'), html.index('data-role="action"'))
+        self.assertLess(html.index('data-role="action"'), html.index('data-role="ornament"'))
+        self.assertLess(html.index('data-role="ornament"'), html.index('data-role="adjacent"'))
+        self.assertEqual(html.count('data-ornament-unit='), 4)
+        # Each of the four true intersections cuts exactly one underlying
+        # band. No separate overpaint rectangles leave transverse seams.
+        art = _ArtOnly(html)
+        underpasses = [int(a["data-ornament-underpasses"]) for _, a in art.tags
+                       if "data-ornament-underpasses" in a]
+        self.assertEqual(underpasses, [1, 1, 1, 1])
+        self.assertNotIn('class="dmh-ornament-crossing"', html)
+        self.assertEqual(len(_Markup(html).role("ornament")), 1)
+        self._assert_locked(brief, recipe, html)
+
+    def test_axis_fold_protected_center_and_real_korean_copy(self):
+        brief, recipe = self._ornament_fixture(layout="axis_stack", form="fold",
+                                                locale="ko", relief="contour", repeats=3)
+        brief["copy"]["headline"] = "한 장의 종이로 이야기를 만듭니다."
+        brief["copy"]["lead"] = "종이를 접고 펼치며 작은 책의 구조를 익혀 보세요."
+        brief["actions"][0]["label"] = "접는 과정 보기"
+        recipe["hero"]["knobs"] = {
+            "text_width": .52, "stage_height": .68, "content_align": "center",
+        }
+        html = compile_page(brief, recipe)
+        self.assertIn(brief["copy"]["headline"], html)
+        self.assertIn(brief["copy"]["lead"], html)
+        self.assertIn(brief["actions"][0]["label"], html)
+        self.assertIn('class="dmh-ornament-axis-grid"', html)
+        self.assertIn("dmh-ornament-left dmh-art-fold-form dmh-art-contour-relief", html)
+        self.assertIn("dmh-ornament-right dmh-art-fold-form dmh-art-contour-relief", html)
+        self.assertEqual(html.count('data-ornament-unit='), 6)
+        self.assertEqual(html.count('class="dmh-ornament-crossing"'), 0)
+        self.assertEqual(len(_Markup(html).role("ornament")), 2)
+        # Each folded companion has a different underlying material
+        # construction, not merely a second rotated identical polygon.
+        left, right = html.split('data-role="ornament"')[1:]
+        self.assertNotEqual(left.count("clip-path:polygon("),
+                            right.split("</section>", 1)[0].count("clip-path:polygon("))
+        self.assertIn("width:min(100%,192px);", html)
+        self.assertIn("@media (max-width:320px)", html)
+        self.assertIn("container-name:dmh-sanctuary;", html)
+        self.assertIn("@container dmh-sanctuary (max-width:", html)
+        self.assertIn("word-break:keep-all;", html)
+        self.assertIn("overflow-wrap:anywhere;", html)
+        self.assertLess(html.index('data-role="action"'), html.index('data-role="ornament"'))
+        self._assert_locked(brief, recipe, html)
+
+    def test_all_admitted_form_relief_repeat_layout_geometries(self):
+        import re
+        outputs = set()
+        for layout in ("axis_stack", "split"):
+            for form in ("fold", "weave"):
+                for relief in ("contour", "layered"):
+                    for count in (3, 4, 5):
+                        with self.subTest(layout=layout, form=form, relief=relief, count=count):
+                            brief, recipe = self._ornament_fixture(
+                                layout=layout, form=form, relief=relief, repeats=count,
+                            )
+                            html = compile_page(brief, recipe)
+                            outputs.add(html)
+                            tags = _Markup(html)
+                            art = _ArtOnly(html)
+                            scenes = 2 if layout == "axis_stack" else 1
+                            self.assertEqual(len(tags.role("ornament")), scenes)
+                            units = [a for _, a in art.tags if "data-ornament-unit" in a]
+                            self.assertEqual(len(units), scenes * count)
+                            # Exact compiler-owned polygon values only, finite
+                            # inside the conceptual drawing plane. Browser
+                            # geometry/visibility/quality is not asserted here.
+                            vertices = [a["style"] for _, a in art.tags if "style" in a]
+                            self.assertTrue(vertices)
+                            for style in vertices:
+                                self.assertRegex(style, r'^clip-path:polygon\([0-9.% ,]+\);$')
+                                values = [float(x) for x in re.findall(r'([\d.]+)%', style)]
+                                self.assertTrue(values and len(values) % 2 == 0)
+                                self.assertTrue(all(0 < value < 100 for value in values))
+                            self._assert_locked(brief, recipe, html)
+        self.assertEqual(len(outputs), 24)
+
+    def test_ornament_defaults_and_fit_boundaries(self):
+        brief, recipe = self._ornament_fixture(form="fold", relief="contour", repeats=3)
+        default = copy.deepcopy(recipe)
+        default["treatments"][0]["knobs"] = {"form": "fold"}
+        self.assertEqual(compile_page(brief, recipe), compile_page(brief, default))
+        for aspect, expected in ((1, "100%"), (2.4, "54.347826%")):
+            with self.subTest(aspect=aspect):
+                recipe["hero"]["knobs"] = {"media_aspect": aspect, "content_align": "start"}
+                html = compile_page(brief, recipe)
+                self.assertIn("--dmh-ornament-scene-width:" + expected + ";", html)
+                self._assert_locked(brief, recipe, html)
+        for width in (.34, .78):
+            with self.subTest(width=width):
+                brief, recipe = self._ornament_fixture(layout="axis_stack")
+                recipe["hero"]["knobs"] = {"text_width": width, "content_align": "center"}
+                html = compile_page(brief, recipe)
+                self.assertIn("@container dmh-sanctuary (max-width:", html)
+                self._assert_locked(brief, recipe, html)
+
+    def test_refuses_unpermitted_or_conflicting_native_art(self):
+        brief, recipe = self._ornament_fixture()
+        for allowed in (None, False):
+            b = copy.deepcopy(brief)
+            if allowed is None:
+                del b["constraints"]["allow_ornament"]
+            else:
+                b["constraints"]["allow_ornament"] = allowed
+            with self.assertRaises(ContractError):
+                compile_page(b, recipe)
+        for form, relief, count in (("grow", "contour", 3), ("fold", "shadow", 3),
+                                    ("weave", "layered", 2), ("weave", "layered", 6),
+                                    ("weave", "layered", True), ("fold", "contour", 3.5)):
+            b, r = self._ornament_fixture(form=form, relief=relief, repeats=count)
+            with self.assertRaises(ContractError):
+                compile_page(b, r)
+        mutations = (
+            lambda b, r: r["treatments"].pop(0),
+            lambda b, r: r["treatments"].append(copy.deepcopy(r["treatments"][0])),
+            lambda b, r: r["treatments"][0].update(target="adjacent"),
+            lambda b, r: r["treatments"][0]["knobs"].update(path="arbitrary"),
+            lambda b, r: r["hero"].update(media_id="unknown"),
+            lambda b, r: r["hero"].update(variant="facts"),
+            lambda b, r: r["hero"].update(layout="intro_panorama"),
+            lambda b, r: r["treatments"].append({"id": "subject_slot", "target": "hero", "knobs": {}}),
+            lambda b, r: r["treatments"].append({"id": "ink_outline", "target": "hero", "knobs": {}}),
+            lambda b, r: r["hero"].update(layout="axis_stack", knobs={"content_align": "start"}),
+        )
+        for i, mutate in enumerate(mutations):
+            with self.subTest(mutation=i):
+                b, r = self._ornament_fixture()
+                mutate(b, r)
+                with self.assertRaises(ContractError):
+                    compile_page(b, r)
+
+    def test_ornament_opt_in_does_not_change_non_ornament_html_or_old_g3_hashes(self):
+        # These exact G3 byte hashes were computed with immutable
+        # public-draft2 before adding the artwork compiler.
+        for locale, mode, digest in (
+            ("en", "split_decision", "c3845a0f1b4ab789ad226f9f17c7abf0aca135aef55fd7d59bf7b4b0fe42f6f2"),
+            ("ko", "center", "5ebf0c52191e5c071ded65a17f419e7b9ebfd21809640d9d200b074932ff6ce1"),
+        ):
+            b = PanoramaCompilerTests._panorama_brief(locale)
+            r = PanoramaCompilerTests._panorama_recipe(b)
+            r["hero"]["knobs"] = {"intro_mode": mode}
+            before = compile_page(b, r)
+            self.assertEqual(hashlib.sha256(before.encode()).hexdigest(), digest)
+            for permission in (False, True):
+                b["constraints"]["allow_ornament"] = permission
+                self.assertEqual(compile_page(b, r), before)
+            self.assertNotIn("dmh-ornament", before)
+        b = _brief()
+        r = _recipe(b)
+        before = compile_page(b, r)
+        b["constraints"]["allow_ornament"] = True
+        self.assertEqual(compile_page(b, r), before)
+        self.assertNotIn("dmh-ornament", before)
+
+
 if __name__ == "__main__":
     unittest.main()
