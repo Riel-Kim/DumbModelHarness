@@ -1,0 +1,441 @@
+"""Frozen candidate choice protocol. Pure local data; no actor dispatch or build."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+from pathlib import Path
+
+from . import catalog
+from .contract import (
+    ContractError, PALETTE_ROLES, _ADJACENT_KNOBS, _HERO_KNOBS,
+    validate_brief, validate_recipe,
+)
+
+MAX_SUBMISSION_BYTES = 16 * 1024
+_MAX_FRAME_BYTES = 256 * 1024
+_FONT_PAIRS = ("system_sans", "system_editorial")
+_DENSITIES = ("calm", "regular", "compact")
+
+
+def canonical_bytes(value) -> bytes:
+    """Canonical JSON representation for local receipts, without trailing LF."""
+    try:
+        return json.dumps(
+            value, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+        raise ContractError("choice: value is not canonical JSON") from exc
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _pairs(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ContractError("choice: duplicate JSON key")
+        out[key] = value
+    return out
+
+
+def _constant(_value):
+    raise ContractError("choice: nonfinite JSON value")
+
+
+def _parse(raw: bytes | str, limit: int):
+    try:
+        if type(raw) is str:
+            raw = raw.encode("utf-8")
+        if type(raw) is not bytes or len(raw) > limit or not raw:
+            raise ContractError("choice: expected bounded nonempty UTF-8 JSON")
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant)
+    except ContractError:
+        raise
+    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+        raise ContractError("choice: invalid UTF-8 JSON") from exc
+
+
+def _fields(obj, required, optional=()):
+    if type(obj) is not dict or not set(required) <= obj.keys() or obj.keys() - set(required) - set(optional):
+        raise ContractError("choice: missing or unknown object field")
+    return obj
+
+
+def _read_catalog_bytes(source: Path) -> bytes:
+    try:
+        if not source.is_file():
+            raise ContractError("choice: catalog must be a regular local file")
+        with source.open("rb") as handle:
+            raw = handle.read(catalog.MAX_CATALOG_BYTES + 1)
+        if not raw or len(raw) > catalog.MAX_CATALOG_BYTES:
+            raise ContractError("choice: catalog exceeds bounds")
+        return raw
+    except OSError as exc:
+        raise ContractError("choice: catalog is unavailable") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenPlan:
+    """Controller-owned immutable local binding; not a signed or trusted remote receipt.
+
+    brief_bytes is the *normalized* brief's canonical JSON. Capture the input
+    file's raw bytes/hash separately when the caller needs that distinction.
+    packet_bytes is the model-facing compact choice packet; send the exact
+    brief_bytes as shared input, not just the packet.
+    """
+    brief_bytes: bytes
+    plan_bytes: bytes
+    packet_bytes: bytes
+    catalog_sha256: str
+    brief_sha256: str
+    plan_sha256: str
+    packet_sha256: str
+    identity_sha256: str
+    source_plan_bytes: bytes
+    source_plan_sha256: str
+    eligible_choice_ids: tuple[str, ...]
+    eligibility_mode: str
+    eligibility_sha256: str
+
+    @property
+    def packet(self) -> dict:
+        return _parse(self.packet_bytes, _MAX_FRAME_BYTES)
+
+    @property
+    def plan(self) -> dict:
+        """The exact eligible roster, as exposed to the actor."""
+        return _parse(self.plan_bytes, _MAX_FRAME_BYTES)
+
+    @property
+    def source_plan(self) -> dict:
+        """Full prefilter source plan for controller custody only."""
+        return _parse(self.source_plan_bytes, _MAX_FRAME_BYTES)
+
+
+def _identity(brief_digest, plan_digest, packet_digest, catalog_digest):
+    return _sha(canonical_bytes({
+        "schema": "dmh.frozen_choice.v1", "brief_sha256": brief_digest,
+        "plan_sha256": plan_digest, "packet_sha256": packet_digest,
+        "catalog_sha256": catalog_digest,
+    }))
+
+
+def _eligible_projection(source_plan: dict, requested):
+    """Filter the controller's explicit IDs before packet construction.
+
+    Source order and IDs are canonical; caller order is not a new ranking.
+    None means the old full-roster behavior. Explicit empty is not an
+    authorization to invent, infer or silently substitute a candidate.
+    """
+    choices = source_plan.get("choices")
+    if type(choices) is not list or len(choices) > 5:
+        raise ContractError("choice: malformed source roster")
+    ids = tuple(c.get("id") if type(c) is dict else None for c in choices)
+    if (
+        any(type(key) is not str or not key for key in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ContractError("choice: ambiguous source choice IDs")
+    if requested is None:
+        return source_plan, ids, "all"
+    if (
+        type(requested) not in (list, tuple) or not 0 < len(requested) <= len(ids)
+        or any(type(key) is not str or not key for key in requested)
+        or len(set(requested)) != len(requested) or not set(requested) <= set(ids)
+    ):
+        raise ContractError("choice: eligible IDs must be nonempty, unique, exact source IDs")
+    allowed = set(requested)
+    eligible = tuple(key for key in ids if key in allowed)
+    filtered = {**source_plan, "choices": [c for c in choices if c["id"] in allowed]}
+    if len(eligible) < len(ids):
+        filtered["reasons"] = [
+            *source_plan["reasons"],
+            {"tag": "ELIGIBILITY_SUBSET", "detail": "Only prequalified choices are offered."},
+        ]
+    return filtered, eligible, "explicit"
+
+
+def _eligibility_identity(source_digest, eligible_digest, ids, mode):
+    return _sha(canonical_bytes({
+        "schema": "dmh.choice_eligibility.v1", "source_plan_sha256": source_digest,
+        "eligible_plan_sha256": eligible_digest, "eligible_choice_ids": list(ids), "mode": mode,
+    }))
+
+
+def _bound_identity(brief_digest, plan_digest, packet_digest, catalog_digest,
+                    source_digest, eligibility_digest, mode):
+    # Preserve the previous default identity exactly. In full-roster mode
+    # source plan == eligible plan; its roster is already in that plan digest.
+    if mode == "all":
+        return _identity(brief_digest, plan_digest, packet_digest, catalog_digest)
+    return _sha(canonical_bytes({
+        "schema": "dmh.frozen_choice_subset.v1",
+        "brief_sha256": brief_digest, "plan_sha256": plan_digest,
+        "packet_sha256": packet_digest, "catalog_sha256": catalog_digest,
+        "source_plan_sha256": source_digest, "eligibility_sha256": eligibility_digest,
+    }))
+
+
+def _domains(brief: dict, plan: dict, source_catalog: dict) -> dict:
+    """Expose only meaningful override domains, once per active layout."""
+    domains = {"hero": {}, "adjacent": {}}
+    for region, specs in (("hero", _HERO_KNOBS), ("adjacent", _ADJACENT_KNOBS)):
+        for record in source_catalog["regions"][region]:
+            layout = record["layout"]
+            selected = [c["recipe"][region] for c in plan["choices"] if c["recipe"][region]["layout"] == layout]
+            if not selected:
+                continue
+            knobs = {}
+            for key, (kind, lo, hi, _default) in specs[layout].items():
+                # Brief v1 has no owner-declared featured-evidence priority.
+                if key == "feature_weight":
+                    continue
+                image_only = region == "hero" and key == "media_aspect"
+                if image_only and all(r["variant"] != "image" for r in selected):
+                    continue
+                prior = record["params"][key]
+                if kind == "enum":
+                    if "values" not in prior:
+                        raise ContractError("choice: catalog enum domain differs from contract")
+                    values = sorted(set(lo) & set(prior["values"]))
+                    if region == "hero" and layout == "intro_panorama" and key == "intro_mode" and not brief["copy"]["lead"].strip():
+                        values = [value for value in values if value == "center"]
+                    if len(values) > 1:
+                        knobs[key] = {"values": values}
+                    continue
+                if "min" not in prior or "max" not in prior:
+                    raise ContractError("choice: catalog numeric domain differs from contract")
+                lower, upper = max(lo, prior["min"]), min(hi, prior["max"])
+                if key == "columns":
+                    upper = min(upper, len(brief["evidence"]))
+                if kind == "integer":
+                    lower, upper = math.ceil(lower), math.floor(upper)
+                if lower >= upper:
+                    continue  # Fixed/no-effect values don't need an override.
+                spec = {kind: [lower, upper], "unit": prior["unit"]}
+                if image_only:
+                    spec["only"] = "image"
+                knobs[key] = spec
+            domains[region][layout] = knobs
+    return domains
+
+
+def _packet(brief, plan, source_catalog):
+    """Lossless projection of the existing plan; no new candidate decisions."""
+    header = {k: v for k, v in plan.items() if k != "choices"}
+    shared = {
+        "recipe_schema": "dmh.recipe.v1",
+        "action_ids": [a["id"] for a in brief["actions"]],
+        "evidence_ids": [e["id"] for e in brief["evidence"]],
+    }
+    densities = {c["recipe"]["theme"]["density"] for c in plan["choices"]}
+    if len(densities) == 1:
+        shared["density"] = next(iter(densities))
+    palettes = {}
+    palette_ids = {}
+    cards = []
+    for item in plan["choices"]:
+        recipe = validate_recipe(item["recipe"], brief)
+        if canonical_bytes(recipe) != canonical_bytes(item["recipe"]):
+            raise ContractError("choice: plan recipe is not normalized")
+        theme = recipe["theme"]
+        key = canonical_bytes(theme["palette"])
+        if key not in palette_ids:
+            pid = "palette" + str(len(palettes) + 1)
+            palette_ids[key] = pid
+            palettes[pid] = theme["palette"]
+        compact_theme = {"palette_id": palette_ids[key], "font_pair": theme["font_pair"]}
+        if "density" not in shared:
+            compact_theme["density"] = theme["density"]
+        cards.append({
+            "id": item["id"], "reason": item["reason"],
+            "hero": {k: v for k, v in recipe["hero"].items() if k != "action_ids"},
+            "adjacent": {k: v for k, v in recipe["adjacent"].items() if k != "evidence_ids"},
+            "theme": compact_theme,
+            "treatments": [{k: v for k, v in t.items() if k != "knobs"} for t in recipe["treatments"]],
+        })
+    return {
+        "schema": "dmh.choice_packet.v1",
+        "plan": header, "shared": shared, "palettes": palettes, "choices": cards,
+        "knob_domains": _domains(brief, plan, source_catalog),
+        "theme_domains": {
+            "font_pair": list(_FONT_PAIRS), "density": list(_DENSITIES),
+            "palette": "Partial existing role keys, #rrggbb; ink and muted on canvas and surface, "
+                       "accent_ink on accent: each contrast at least 4.5:1.",
+        },
+        "response": (
+            'JSON {"choice_id":' + canonical_bytes(cards[0]["id"]).decode("utf-8")
+            + ',"overrides":{"hero":{"knobs":{}},'
+            '"adjacent":{"knobs":{}},"theme":{}}}. Optional listed knobs/theme only. '
+            "All other fields locked. Each response replaces overrides from original choice."
+            if cards else "No eligible choices; no response is admitted."
+        ),
+    }
+
+
+def expand_packet_plan(packet: dict) -> dict:
+    """Reconstitute the exact full plan; intended for controller checks, not actor input."""
+    try:
+        if packet["schema"] != "dmh.choice_packet.v1":
+            raise ContractError("choice: unsupported packet schema")
+        shared = packet["shared"]
+        plan = dict(packet["plan"])
+        plan["choices"] = []
+        for card in packet["choices"]:
+            theme = card["theme"]
+            density = shared["density"] if "density" in shared else theme["density"]
+            recipe = {
+                "schema": shared["recipe_schema"], "brief_id": plan["brief_id"],
+                "hero": {**card["hero"], "action_ids": shared["action_ids"]},
+                "adjacent": {**card["adjacent"], "evidence_ids": shared["evidence_ids"]},
+                "theme": {
+                    "palette": packet["palettes"][theme["palette_id"]],
+                    "font_pair": theme["font_pair"], "density": density,
+                },
+                "treatments": [{**t, "knobs": {}} for t in card["treatments"]],
+            }
+            plan["choices"].append({"id": card["id"], "reason": card["reason"], "recipe": recipe})
+        # Return independent values rather than borrowing the supplied packet's objects.
+        return _parse(canonical_bytes(plan), _MAX_FRAME_BYTES)
+    except (KeyError, TypeError, IndexError) as exc:
+        raise ContractError("choice: malformed compact packet") from exc
+
+
+def freeze_plan(
+    brief: dict, catalog_path: str | Path | None = None, *,
+    eligible_choice_ids: list[str] | tuple[str, ...] | None = None,
+) -> FrozenPlan:
+    """Bind plan and packet before reveal; optional IDs are controller prequalification.
+
+    The external owner-requirement evaluator, not this function or the actor,
+    decides which IDs are eligible. Call only with the frozen applicable
+    roster. Source plan stays private; actor sees only the filtered packet.
+    """
+    normalized = validate_brief(brief)
+    path = catalog.DEFAULT_CATALOG if catalog_path is None else Path(catalog_path)
+    before = _read_catalog_bytes(path)
+    source = catalog.load_catalog(path)
+    full = catalog.plan(normalized, catalog_path=path)
+    # This detects changed observed input bytes during planning, not a signature
+    # or an atomic snapshot against a concurrent replace-and-restore attacker.
+    if _read_catalog_bytes(path) != before or _parse(before, catalog.MAX_CATALOG_BYTES) != source:
+        raise ContractError("choice: catalog changed during freeze")
+    eligible, ids, mode = _eligible_projection(full, eligible_choice_ids)
+    public = _packet(normalized, eligible, source)
+    if canonical_bytes(expand_packet_plan(public)) != canonical_bytes(eligible):
+        raise ContractError("choice: compact packet does not exactly restore eligible plan")
+    b, p, q, original = map(canonical_bytes, (normalized, eligible, public, full))
+    bd, pd, qd, cd, sd = map(_sha, (b, p, q, before, original))
+    ed = _eligibility_identity(sd, pd, ids, mode)
+    identity = _bound_identity(bd, pd, qd, cd, sd, ed, mode)
+    return FrozenPlan(b, p, q, cd, bd, pd, qd, identity, original, sd, ids, mode, ed)
+
+
+def _checked_frame(brief, frozen: FrozenPlan):
+    if type(frozen) is not FrozenPlan:
+        raise ContractError("choice: expected controller-owned FrozenPlan")
+    normalized = validate_brief(brief)
+    b = canonical_bytes(normalized)
+    if (
+        b != frozen.brief_bytes
+        or _sha(frozen.brief_bytes) != frozen.brief_sha256
+        or _sha(frozen.plan_bytes) != frozen.plan_sha256
+        or _sha(frozen.packet_bytes) != frozen.packet_sha256
+        or _sha(frozen.source_plan_bytes) != frozen.source_plan_sha256
+        or frozen.eligibility_mode not in ("all", "explicit")
+        or type(frozen.eligible_choice_ids) is not tuple
+        or _eligibility_identity(
+            frozen.source_plan_sha256, frozen.plan_sha256,
+            frozen.eligible_choice_ids, frozen.eligibility_mode,
+        ) != frozen.eligibility_sha256
+        or _bound_identity(
+            frozen.brief_sha256, frozen.plan_sha256, frozen.packet_sha256,
+            frozen.catalog_sha256, frozen.source_plan_sha256,
+            frozen.eligibility_sha256, frozen.eligibility_mode,
+        ) != frozen.identity_sha256
+    ):
+        raise ContractError("choice: stale or inconsistent frozen input")
+    source_plan, plan, packet = frozen.source_plan, frozen.plan, frozen.packet
+    expected, ids, mode = _eligible_projection(
+        source_plan, None if frozen.eligibility_mode == "all" else frozen.eligible_choice_ids,
+    )
+    if (
+        ids != frozen.eligible_choice_ids or mode != frozen.eligibility_mode
+        or canonical_bytes(expected) != frozen.plan_bytes
+        or canonical_bytes(expand_packet_plan(packet)) != frozen.plan_bytes
+    ):
+        raise ContractError("choice: frozen source/eligible roster/packet mismatch")
+    if plan["brief_id"] != normalized["id"] or plan["status"] != "ready" or not plan["choices"]:
+        raise ContractError("choice: no available choices in frozen plan")
+    return normalized, plan, packet
+
+
+def _within(value, domain):
+    if "values" in domain:
+        return type(value) is str and value in domain["values"]
+    if "integer" in domain:
+        low, high = domain["integer"]
+        return type(value) is int and low <= value <= high
+    low, high = domain["number"]
+    return (
+        type(value) in (int, float)
+        and (type(value) is int or math.isfinite(value))
+        and low <= value <= high
+    )
+
+
+def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str) -> dict:
+    """Resolve one exact raw response against its original frozen base recipe.
+
+    No stateful retry/repair counter here: the controller owns attempts and raw
+    receipts. A subsequent allowed repair is a full replacement, not a patch
+    against an already-resolved recipe. No automatic best-choice or fallback.
+    """
+    brief, plan, packet = _checked_frame(brief, frozen_plan)
+    action = _fields(_parse(submission, MAX_SUBMISSION_BYTES), {"choice_id"}, {"overrides"})
+    key = action["choice_id"]
+    if type(key) is not str:
+        raise ContractError("choice: expected exact choice ID")
+    matches = [x for x in plan["choices"] if x["id"] == key]
+    if len(matches) != 1:
+        raise ContractError("choice: unknown or ambiguous choice ID")
+    # Parsed plan is a new dictionary from immutable bytes.
+    selected = matches[0]["recipe"]
+    base = validate_recipe(selected, brief)
+    if canonical_bytes(base) != canonical_bytes(selected):
+        raise ContractError("choice: frozen recipe is not normalized")
+    overrides = _fields(action.get("overrides", {}), set(), {"hero", "adjacent", "theme"})
+    for region in ("hero", "adjacent"):
+        data = _fields(overrides.get(region, {}), set(), {"knobs"})
+        knobs = data.get("knobs", {})
+        entry = base[region]
+        domains = packet["knob_domains"][region][entry["layout"]]
+        _fields(knobs, set(), set(domains))
+        for name, value in knobs.items():
+            rule = domains[name]
+            if (
+                name not in entry["knobs"] or name == "feature_weight"
+                or (name == "media_aspect" and entry["variant"] != "image")
+                or (name == "columns" and (type(value) is not int or value > len(brief["evidence"])))
+                or ("only" in rule and entry["variant"] != rule["only"])
+                or not _within(value, rule)
+            ):
+                raise ContractError("choice: irrelevant or out-of-domain layout knob")
+            entry["knobs"][name] = value
+    theme = _fields(overrides.get("theme", {}), set(), {"font_pair", "density", "palette"})
+    for key in ("font_pair", "density"):
+        if key in theme:
+            base["theme"][key] = theme[key]
+    partial = _fields(theme.get("palette", {}), set(), set(PALETTE_ROLES))
+    base["theme"]["palette"].update(partial)
+    # Full shared contract validates all types, exact roles/order, bounds and
+    # palette contrast. No actor-supplied URLs, CSS, media swaps or new claims.
+    result = validate_recipe(base, brief)
+    if not overrides and canonical_bytes(result) != canonical_bytes(selected):
+        raise ContractError("choice: exact no-override recipe did not survive")
+    return result

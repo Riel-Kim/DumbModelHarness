@@ -291,6 +291,11 @@ _HERO_KNOBS = {
         "media_aspect": ("number", 1.0, 2.4, 1.4),
         "content_align": ("enum", {"start", "center"}, None, "start"),
     },
+    "intro_panorama": {
+        "intro_mode": ("enum", {"center", "split_decision"}, None, "split_decision"),
+        "wrap_width": ("number", 0.84, 0.94, 0.90),
+        "intro_gap_px": ("integer", 24, 64, 36),
+    },
 }
 _ADJACENT_KNOBS = {
     "ruled_ledger": {
@@ -355,6 +360,8 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
     })
     hero_layout = _enum(h["layout"], set(_HERO_KNOBS), "recipe.hero.layout")
     hero_variant = _enum(h["variant"], {"text", "image", "facts"}, "recipe.hero.variant")
+    if hero_layout == "intro_panorama" and hero_variant != "image":
+        _error("recipe.hero.variant", "intro_panorama requires an actual wide image")
     hero_media = h["media_id"]
     if hero_variant == "image":
         if not allow_media:
@@ -364,6 +371,13 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
             _error("recipe.hero.media_id", "unknown supplied image asset")
         if not assets[hero_media]["alt"].strip():
             _error("recipe.hero.media_id", "meaningful proof image requires supplied alternative text")
+        if hero_layout == "intro_panorama":
+            # Exact inclusive declared aspect 33/20..14/5. This is a narrow
+            # compatibility envelope, not measured media quality. The CLI
+            # still checks actual local raster headers and asset custody.
+            width, height = assets[hero_media]["width"], assets[hero_media]["height"]
+            if 20 * width < 33 * height or 5 * width > 14 * height:
+                _error("recipe.hero.media_id", "intro_panorama requires a declared width/height ratio from 1.65 to 2.80")
     elif hero_media is not None:
         _error("recipe.hero.media_id", "must be null when the hero variant is not image")
     if hero_variant == "facts" and not roster:
@@ -379,6 +393,10 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
                                  [a["id"] for a in b["actions"]]),
         "knobs": _knobs(h["knobs"], "recipe.hero.knobs", _HERO_KNOBS[hero_layout]),
     }
+    if (hero_layout == "intro_panorama"
+            and hero["knobs"]["intro_mode"] == "split_decision"
+            and not b["copy"]["lead"].strip()):
+        _error("recipe.hero.knobs.intro_mode", "split_decision requires a supplied supporting lead")
 
     adj = _object(r["adjacent"], "recipe.adjacent",
                   {"layout", "variant", "evidence_ids", "knobs"})

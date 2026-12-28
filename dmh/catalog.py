@@ -16,6 +16,7 @@ _VARIANTS = {
     "hero": {
         "axis_stack": {"text", "image"},
         "split": {"text", "image", "facts"},
+        "intro_panorama": {"image"},
     },
     "adjacent": {
         "ruled_ledger": {"text", "facts"},
@@ -26,6 +27,7 @@ _VARIANTS = {
 _PARAM_KEYS = {
     ("hero", "axis_stack"): {"text_width", "stage_height", "content_align"},
     ("hero", "split"): {"lead_weight", "gap_w", "media_aspect", "content_align"},
+    ("hero", "intro_panorama"): {"intro_mode", "wrap_width", "intro_gap_px"},
     ("adjacent", "ruled_ledger"): {"label_weight", "row_pad_px"},
     ("adjacent", "evidence_grid"): {"columns", "gap_px", "feature_weight"},
     ("adjacent", "split"): {"lead_weight", "gap_w"},
@@ -207,6 +209,22 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
     # A separate hero asset is preferred; reusing one declared evidence item
     # is a truthful introductory specimen, not a new distinct proof record.
     hero_asset = next((x for x in assets if x["id"] not in asset_refs), assets[0] if assets else None)
+    # A distinct panoramic role needs a genuinely wide declared asset; do
+    # not stretch the ordinary first hero asset or invent another one.
+    wide_assets = [
+        x for x in assets
+        if 165 * x["height"] <= 100 * x["width"] <= 280 * x["height"]
+    ]
+    panorama_asset = next(
+        (x for x in wide_assets if x["id"] not in asset_refs),
+        wide_assets[0] if wide_assets else None,
+    )
+    panorama_record = regions["hero"].get("intro_panorama", {})
+    panorama_modes = panorama_record.get("params", {}).get("intro_mode", {}).get("values", ())
+    panorama_mode = (
+        "split_decision" if brief["copy"]["lead"].strip() and "split_decision" in panorama_modes
+        else "center" if "center" in panorama_modes else None
+    )
     all_images = bool(evidence) and len(usable_refs) == len(evidence) and len(asset_refs) == len(evidence)
     labelled = bool(evidence) and all(x["label"].strip() for x in evidence)
 
@@ -244,6 +262,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
 
     if hero_asset is not None:
         add("hero", heroes, "split", "image")
+        add("hero", heroes, "intro_panorama", "image", panorama_asset is not None and panorama_mode is not None)
         add("hero", heroes, "axis_stack", "image")
     add("hero", heroes, "axis_stack", "text")
     add("hero", heroes, "split", "facts", bool(evidence and evidence[0]["label"].strip()))
@@ -292,7 +311,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
             include("quiet_seam", "adjacent")
         return chosen
 
-    # Small product (at most 5 × 5 in v1). Greedy diversity favors a different
+    # Small product (at most 6 × 5 in this slice). Greedy diversity favors a different
     # hero topology, then adjacent topology, then distinct evidence/media channel.
     # No color-only or knob-only alternatives count as variety.
     pool = [(h, a) for h in heroes for a in adjacent]
@@ -318,6 +337,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         ("split", "image"): "Separate claim/action and declared supplied media zones.",
         ("split", "text"): "Separate claim/action and supplied supporting text zones.",
         ("split", "facts"): "Claim/action plus a labeled supplied fact excerpt.",
+        ("intro_panorama", "image"): "Independent intro/decision band before one declared wide original media plane.",
     }
     adjacent_reason = {
         "ruled_ledger": "Ruled readable evidence roster.",
@@ -328,6 +348,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         pair = min(pool, key=diversity)
         h, a = pair
         pool.remove(pair)
+        if h[0] == "intro_panorama" and h[0] in seen_hero:
+            continue  # One distinct panorama, not variants of the same wide asset.
         # Alternate variants that change only text/facts labeling within an
         # already seen physical/channel combination are not distinct plans.
         channel = ("image" if h[1] == "image" else "fact" if h[1] == "facts" else "text",
@@ -343,6 +365,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
             continue
         hk = region_knobs("hero", h[0])
         ak = region_knobs("adjacent", a[0])
+        if h[0] == "intro_panorama":
+            hk["intro_mode"] = panorama_mode
         if h[0] == "split" and h[1] == "image":
             # Prefer an intrinsic aspect in the supported interval; this is
             # not a guarantee of focal safety, which actual render must check.
@@ -359,7 +383,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
             "brief_id": brief["id"],
             "hero": {
                 "layout": h[0], "variant": h[1],
-                "media_id": hero_asset["id"] if h[1] == "image" else None,
+                "media_id": (panorama_asset if h[0] == "intro_panorama" else hero_asset)["id"] if h[1] == "image" else None,
                 "action_ids": [x["id"] for x in brief["actions"]],
                 "knobs": hk,
             },

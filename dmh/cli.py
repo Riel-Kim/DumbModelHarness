@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -9,12 +10,17 @@ import os
 from pathlib import Path, PurePosixPath
 import stat
 import struct
+import sys
 import tempfile
 
 from .catalog import plan
+from .choice import FrozenPlan, MAX_SUBMISSION_BYTES, freeze_plan, resolve_choice
 from .checks import static_check
 from .compiler import compile_page
-from .contract import ContractError, MAX_JSON_BYTES, MAX_PIXELS, load_brief, load_recipe
+from .contract import (ContractError, MAX_JSON_BYTES, MAX_PIXELS, load_brief,
+                       load_recipe, validate_brief, validate_recipe)
+from .evaluation import semantic_check
+from .project import MAX_SOURCE_BYTES, stage_project
 
 MAX_JSON = MAX_JSON_BYTES
 MAX_PAGE = 1024 * 1024
@@ -494,6 +500,177 @@ def _plan(args):
     return result, 0
 
 
+# Controller-only transport, not a signature or an artifact to send to the actor.
+_FRAME_SCHEMA = "dmh.choice_frame_file.v1"
+_BYTE_FIELDS = ("brief_bytes", "plan_bytes", "packet_bytes", "source_plan_bytes")
+_HASH_FIELDS = ("catalog_sha256", "brief_sha256", "plan_sha256", "packet_sha256",
+                "source_plan_sha256", "eligibility_sha256", "identity_sha256")
+_COMPONENT_LIMIT = 256 * 1024
+_FRAME_LIMIT = 2 * 1024 * 1024
+
+
+def _strict_json(data):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ContractError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def nonfinite(_):
+        raise ContractError("nonfinite JSON value")
+
+    try:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=nonfinite)
+    except (UnicodeError, RecursionError) as exc:
+        raise ContractError("invalid or excessively nested UTF-8 JSON") from exc
+
+
+def _encode_frame(frame):
+    fields = {key: base64.b64encode(getattr(frame, key)).decode("ascii") for key in _BYTE_FIELDS}
+    fields.update({key: getattr(frame, key) for key in _HASH_FIELDS})
+    return _json_bytes({"schema": _FRAME_SCHEMA, **fields, "eligibility_mode": frame.eligibility_mode,
+                        "eligible_choice_ids": list(frame.eligible_choice_ids)})
+
+
+def _decode_frame(raw):
+    obj = _strict_json(raw)
+    keys = {"schema", "eligible_choice_ids", "eligibility_mode", *_BYTE_FIELDS, *_HASH_FIELDS}
+    if type(obj) is not dict or set(obj) != keys or obj["schema"] != _FRAME_SCHEMA:
+        raise ContractError("invalid frozen controller frame schema or fields")
+    fields = {}
+    for key in _BYTE_FIELDS:
+        value = obj[key]
+        if type(value) is not str or len(value) > 4 * ((_COMPONENT_LIMIT + 2) // 3):
+            raise ContractError("invalid frozen frame bytes")
+        decoded = base64.b64decode(value, validate=True)
+        if (not decoded or len(decoded) > _COMPONENT_LIMIT
+                or base64.b64encode(decoded).decode("ascii") != value
+                or type(_strict_json(decoded)) is not dict):
+            raise ContractError("expected canonical base64 containing one UTF-8 JSON object")
+        fields[key] = decoded
+    for key in _HASH_FIELDS:
+        value = obj[key]
+        if type(value) is not str or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+            raise ContractError("invalid frozen frame SHA-256")
+        fields[key] = value
+    ids, mode = obj["eligible_choice_ids"], obj["eligibility_mode"]
+    if (mode not in ("all", "explicit") or type(ids) is not list or len(ids) > 5
+            or any(type(s) is not str or not 0 < len(s) <= 128 for s in ids)
+            or len(set(ids)) != len(ids)):
+        raise ContractError("invalid frozen eligible choice roster")
+    return FrozenPlan(**fields, eligible_choice_ids=tuple(ids), eligibility_mode=mode)
+
+
+def _read_inputs(specs):
+    captured = [(_local_path(p), limit) for p, limit in specs]
+    raw = [_read_regular(p, limit) for p, limit in captured]
+
+    def verify():
+        if any(_read_regular(p, limit) != data for (p, limit), data in zip(captured, raw)):
+            raise ContractError("input changed during operation")
+
+    return raw, verify
+
+
+def _publish_file(raw_path, data, verify):
+    """Atomically reveal one complete new file; fail if a hard link is unavailable.
+
+    Use a caller-controlled ordinary parent. Do not overwrite a racing creator or
+    fall back to a replacing rename. No cross-process authenticity/durability claim.
+    """
+    out = _local_path(raw_path)
+    if (_exists(out) or not out.name or not out.parent.is_dir()
+            or out.parent.resolve(strict=True) != out.parent):
+        raise ContractError("output must be a fresh file in a real existing directory")
+    fd, name = tempfile.mkstemp(prefix=".dmh-publish-", dir=out.parent)
+    tmp = Path(name)
+    token = None
+    published = False
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            try:
+                if handle.write(data) != len(data):
+                    raise OSError("short output write")
+                handle.flush()
+            finally:
+                token = _stamp(os.fstat(handle.fileno()))
+        if _read_regular(tmp, len(data)) != data:
+            raise ContractError("staged file readback mismatch")
+        verify()
+        os.link(tmp, out)
+        published = True
+        if _stamp(out.lstat()) != token or _read_regular(out, len(data)) != data:
+            raise ContractError("published file readback mismatch")
+        verify()
+    except BaseException:
+        if published and token is not None:
+            _remove_owned(out, token)
+        raise
+    finally:
+        if token is not None:
+            _remove_owned(tmp, token)
+
+
+def _freeze(args):
+    (b,), verify = _read_inputs(((args.brief, MAX_JSON),))
+    frame = freeze_plan(validate_brief(_strict_json(b)), eligible_choice_ids=args.eligible)
+    encoded = _encode_frame(frame)
+    if len(encoded) > _FRAME_LIMIT:
+        raise ContractError("controller frame exceeds transport limit")
+    _publish_file(args.frame_out, encoded, verify)
+    # Exact canonical packet bytes without a platform newline; send the brief separately.
+    return frame.packet_bytes, 0
+
+
+def _resolve(args):
+    (b, f, r), verify = _read_inputs(((args.brief, MAX_JSON), (args.frame, _FRAME_LIMIT),
+                                      (args.raw_response, MAX_SUBMISSION_BYTES)))
+    frame = _decode_frame(f)
+    try:
+        recipe = resolve_choice(validate_brief(_strict_json(b)), frame, r)
+    except (KeyError, IndexError, TypeError, AttributeError, RecursionError) as exc:
+        raise ContractError("malformed controller frame structure") from exc
+    candidate = _json_bytes(recipe)
+    _publish_file(args.recipe_out, candidate, verify)
+    return {"status": "recipe_resolved", "frame_identity_sha256": frame.identity_sha256,
+            "response_sha256": _sha(r), "recipe_sha256": _sha(candidate),
+            "verified_delivery": False}, 0
+
+
+def _evaluate(args):
+    (b, r, h), verify = _read_inputs(((args.brief, MAX_JSON), (args.requirements, MAX_JSON),
+                                      (args.html, MAX_PAGE)))
+    result = semantic_check(_strict_json(b), h.decode("utf-8"), _strict_json(r))
+    verify()
+    return result, {"pass": 0, "fail": 1, "UNKNOWN": 3}[result["static_status"]]
+
+
+def _stage_region(args):
+    (b, r, s), verify = _read_inputs(((args.brief, MAX_JSON), (args.recipe, MAX_JSON),
+                                      (args.source, MAX_SOURCE_BYTES)))
+    brief = validate_brief(_strict_json(b))
+    recipe = validate_recipe(_strict_json(r), brief)
+    staged = stage_project(s, expected_source_sha256=args.expected_source_sha256,
+                           brief=brief, recipe=recipe)
+    _publish_file(args.candidate_out, staged.candidate, verify)
+    return {"status": "candidate_staged_not_applied", "scope": staged.receipt.to_dict(),
+            "candidate_file_created": True, "assets_copied": False,
+            "rendered": "UNOBSERVED", "verified_delivery": False}, 0
+
+
+def _emit(result):
+    if type(result) is bytes:  # exact UTF-8 packet; StringIO path for embedding.
+        stream = getattr(sys.stdout, "buffer", None)
+        if stream is None:
+            sys.stdout.write(result.decode("utf-8"))
+        else:
+            stream.write(result)
+    else:
+        print(_json_bytes(result).decode("utf-8"), end="")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m dmh",
         description="Plan, build and check bounded local static formula pages.")
@@ -511,12 +688,34 @@ def main(argv=None) -> int:
     check.add_argument("recipe")
     check.add_argument("--page", required=True)
     check.add_argument("--browser", choices=("auto", "none"), default="none")
+    freeze = subs.add_parser("freeze", help="save a private controller frame; stdout is only the actor packet")
+    freeze.add_argument("brief", help="shared brief; supply the actor this separately")
+    freeze.add_argument("--frame-out", required=True, help="fresh controller-only file (never send to actor)")
+    freeze.add_argument("--eligible", nargs="+", metavar="ID", help="offer these exact plan IDs only")
+    resolve = subs.add_parser("resolve", help="resolve one raw response against a trusted local frozen frame")
+    resolve.add_argument("brief")
+    resolve.add_argument("frame")
+    resolve.add_argument("raw_response")
+    resolve.add_argument("--recipe-out", required=True, help="fresh recipe file; no fallback or repair")
+    evaluate = subs.add_parser("evaluate", help="common static semantics only: pass=0, failed/refused=1, parse/I/O=2, unknown=3")
+    evaluate.add_argument("brief")
+    evaluate.add_argument("requirements")
+    evaluate.add_argument("html")
+    stage = subs.add_parser("stage-region", help="write a separate candidate and print scope receipt; never apply")
+    stage.add_argument("brief")
+    stage.add_argument("recipe")
+    stage.add_argument("--source", required=True)
+    stage.add_argument("--expected-source-sha256", required=True)
+    stage.add_argument("--candidate-out", required=True, help="fresh candidate file; no assets copied")
     args = parser.parse_args(argv)
     try:
-        result, code = {"plan": _plan, "build": _build, "check": _check}[args.command](args)
-        print(_json_bytes(result).decode("utf-8"), end="")
+        commands = {"plan": _plan, "build": _build, "check": _check, "freeze": _freeze,
+                    "resolve": _resolve, "evaluate": _evaluate, "stage-region": _stage_region}
+        result, code = commands[args.command](args)
+        _emit(result)
         return code
     except (ContractError, OSError, ValueError, UnicodeError) as exc:
+        output = sys.stderr if args.command == "freeze" else sys.stdout
         print(_json_bytes({"status": "fail", "error": str(exc), "rendered": "UNOBSERVED",
-                           "verified_delivery": False}).decode("utf-8"), end="")
+                           "verified_delivery": False}).decode("utf-8"), end="", file=output)
         return 2

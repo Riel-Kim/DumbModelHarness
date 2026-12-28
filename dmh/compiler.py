@@ -60,6 +60,11 @@ def _variables(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
             ("--dmh-axis-width", _percent(hk["text_width"])),
             ("--dmh-stage-height", _number(hk["stage_height"] * 100) + "vh"),
         ]
+    elif hero["layout"] == "intro_panorama":
+        properties += [
+            ("--dmh-panorama-wrap", _percent(hk["wrap_width"])),
+            ("--dmh-panorama-gap", _number(hk["intro_gap_px"]) + "px"),
+        ]
     else:
         lead = hk["lead_weight"]
         properties += [
@@ -576,6 +581,91 @@ _CSS = """
 """
 
 
+# Only an intro_panorama recipe receives this additional CSS. Old
+# recipes therefore retain byte-for-byte the original M1 generated CSS.
+_PANORAMA_CSS = """
+[data-dmh-root] .dmh-hero-intro-panorama {
+  --dmh-panorama-pad:clamp(38px,5.2vw,84px);
+  padding:var(--dmh-panorama-pad) 0;
+}
+[data-dmh-root].dmh-density-calm .dmh-hero-intro-panorama {
+  --dmh-panorama-pad:clamp(48px,6.3vw,100px);
+}
+[data-dmh-root].dmh-density-compact .dmh-hero-intro-panorama {
+  --dmh-panorama-pad:clamp(30px,4.2vw,66px);
+}
+[data-dmh-root] .dmh-hero-intro-panorama .dmh-inner {
+  width:min(var(--dmh-panorama-wrap,90%),1440px);
+  min-width:0;
+  margin-inline:auto;
+}
+[data-dmh-root] .dmh-panorama-intro {
+  min-width:0;
+  margin-block-end:var(--dmh-panorama-gap,36px);
+}
+[data-dmh-root] .dmh-panorama-intro h1 {
+  font-size:clamp(2.4rem,4.8vw,4.75rem);
+}
+[data-dmh-root] .dmh-panorama-center .dmh-panorama-intro {
+  max-width:min(100%,820px);
+  margin-inline:auto;
+  text-align:center;
+}
+[data-dmh-root] .dmh-panorama-center .dmh-claim {
+  align-items:center;
+}
+[data-dmh-root] .dmh-panorama-center .dmh-actions {
+  justify-content:center;
+}
+[data-dmh-root] .dmh-panorama-center .dmh-panorama-intro h1 {
+  font-size:clamp(2.5rem,5vw,4.9rem);
+}
+[data-dmh-root] .dmh-panorama-split-decision .dmh-panorama-intro {
+  display:grid;
+  grid-template-columns:minmax(0,.56fr) minmax(0,.44fr);
+  gap:clamp(18px,4.5%,64px);
+  align-items:end;
+}
+[data-dmh-root] .dmh-panorama-decision {
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:16px;
+}
+[data-dmh-root] .dmh-hero-intro-panorama .dmh-hero-media {
+  display:block;
+  width:100%;
+  max-width:100%;
+  min-width:0;
+}
+[data-dmh-root] .dmh-hero-intro-panorama .dmh-hero-media img {
+  display:block;
+  width:100%;
+  height:auto;
+  max-width:100%;
+  object-fit:contain;
+}
+@media (max-width:740px) {
+  [data-dmh-root] .dmh-hero-intro-panorama .dmh-inner {
+    width:calc(100% - var(--dmh-inline) - var(--dmh-inline));
+  }
+  [data-dmh-root] .dmh-panorama-intro {
+    margin-block-end:clamp(24px,var(--dmh-panorama-gap,36px),40px);
+  }
+  [data-dmh-root] .dmh-panorama-split-decision .dmh-panorama-intro {
+    grid-template-columns:minmax(0,1fr);
+    align-items:start;
+    gap:20px;
+  }
+  [data-dmh-root] .dmh-panorama-intro h1,
+  [data-dmh-root] .dmh-panorama-center .dmh-panorama-intro h1 {
+    font-size:var(--dmh-title);
+  }
+}
+"""
+
+
 def _paragraph(text: str, klass: str, role: str) -> str:
     if not text.strip():
         return ""
@@ -642,10 +732,42 @@ def _fact_excerpt(brief: dict[str, Any]) -> str:
     )
 
 
+def _panorama(brief: dict[str, Any], recipe: dict[str, Any],
+              assets: dict[str, dict[str, Any]]) -> str:
+    """Ordinary-flow intro or decision band, followed by an uncropped image."""
+    hero = recipe["hero"]
+    mode = hero["knobs"]["intro_mode"]
+    class_name = (
+        "dmh-hero dmh-hero-intro-panorama dmh-variant-image "
+        "dmh-panorama-" + mode.replace("_", "-")
+        + _treatment_classes(recipe, "hero")
+    )
+    if mode == "center":
+        introduction = _claim(brief, recipe, True)
+    else:
+        introduction = (
+            '<div class="dmh-claim">'
+            f'<h1 id="dmh-title" data-role="headline">{_e(brief["copy"]["headline"])}</h1>'
+            '</div><div class="dmh-panorama-decision">'
+            + _paragraph(brief["copy"]["lead"], "dmh-lead", "lead")
+            + _actions(brief, recipe) + "</div>"
+        )
+    return (
+        f'<section id="dmh-hero" class="{class_name}" data-role="hero" '
+        'aria-labelledby="dmh-title"><div class="dmh-inner">'
+        '<div class="dmh-panorama-intro" data-role="intro-band">'
+        + introduction + "</div>"
+        + _image(assets[hero["media_id"]], "hero-media")
+        + "</div></section>"
+    )
+
+
 def _hero(brief: dict[str, Any], recipe: dict[str, Any],
           assets: dict[str, dict[str, Any]]) -> str:
     role = recipe["hero"]
     layout, variant = role["layout"], role["variant"]
+    if layout == "intro_panorama":
+        return _panorama(brief, recipe, assets)
     align = role["knobs"]["content_align"]
     class_name = (
         'dmh-hero dmh-hero-' + layout.replace("_", "-")
@@ -778,7 +900,10 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
         f'style="{_e(variables)}">'
         + _hero(brief, recipe, assets) + _adjacent(brief, recipe, assets) + "</main>"
     )
-    return "<style>\n" + _CSS + "\n</style>\n" + root
+    stylesheet = _CSS
+    if recipe["hero"]["layout"] == "intro_panorama":
+        stylesheet += _PANORAMA_CSS
+    return "<style>\n" + stylesheet + "\n</style>\n" + root
 
 
 def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:

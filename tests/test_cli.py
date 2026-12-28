@@ -227,5 +227,181 @@ class CLITests(unittest.TestCase):
         self.assertFalse(any(p.name.startswith(".dmh-stage-") for p in self.root.iterdir()))
 
 
+    def test_freeze_restricts_packet_and_resolve_roundtrips_exact_choice(self):
+        import base64
+        import os
+        from dmh.choice import freeze_plan
+        original = self.write_inputs()
+        full = freeze_plan(_brief())
+        ids = list(full.eligible_choice_ids)
+        self.assertGreaterEqual(len(ids), 2)
+        selected = ids[-1]
+        expected = freeze_plan(_brief(), eligible_choice_ids=[selected])
+        frame = self.root / "controller.json"
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            code = cli.main(["freeze", str(self.brief), "--frame-out", str(frame), "--eligible", selected])
+        self.assertEqual(code, 0)
+        self.assertEqual(stream.getvalue().encode("utf-8"), expected.packet_bytes)
+        public = json.loads(stream.getvalue())
+        self.assertEqual([x["id"] for x in public["choices"]], [selected])
+        self.assertNotIn("source_plan_bytes", public)
+        private = json.loads(frame.read_bytes())
+        self.assertEqual(base64.b64decode(private["source_plan_bytes"], validate=True), full.source_plan_bytes)
+        if os.name == "posix":
+            self.assertEqual(frame.stat().st_mode & 0o077, 0)
+        response = self.root / "response.txt"
+        response.write_bytes(json.dumps({"choice_id": selected}).encode() + b"\n")
+        resolved = self.root / "resolved.json"
+        saved = (frame.read_bytes(), response.read_bytes())
+        code, data = self.run_cli("resolve", self.brief, frame, response, "--recipe-out", resolved)
+        self.assertEqual(code, 0, data)
+        self.assertEqual(json.loads(resolved.read_bytes()), expected.plan["choices"][0]["recipe"])
+        self.assertEqual(data["response_sha256"], hashlib.sha256(saved[1]).hexdigest())
+        self.assertEqual(data["recipe_sha256"], hashlib.sha256(resolved.read_bytes()).hexdigest())
+        self.assertEqual(saved, (frame.read_bytes(), response.read_bytes()))
+        self.assertEqual(original, (self.brief.read_bytes(), self.recipe.read_bytes()))
+        code, _ = self.run_cli("resolve", self.brief, frame, response, "--recipe-out", frame)
+        self.assertEqual(code, 2)
+        self.assertEqual(frame.read_bytes(), saved[0])
+
+    def test_resolve_disallowed_choice_or_malformed_actor_never_writes_a_recipe(self):
+        from dmh.choice import freeze_plan
+        self.write_inputs()
+        ids = freeze_plan(_brief()).eligible_choice_ids
+        frame, actor = self.root / "f", self.root / "r"
+        code, _ = self.run_cli("freeze", self.brief, "--frame-out", frame, "--eligible", ids[0])
+        self.assertEqual(code, 0)
+        for value in (json.dumps({"choice_id": ids[1]}).encode(), b"not JSON",
+                      b'{"choice_id":"a","choice_id":"b"}', b"\xff"):
+            actor.write_bytes(value)
+            code, _ = self.run_cli("resolve", self.brief, frame, actor, "--recipe-out", self.out)
+            self.assertEqual(code, 2)
+            self.assertFalse(self.out.exists())
+            self.assertEqual(actor.read_bytes(), value)
+        b = _brief()
+        b["goal"] = "Different task"
+        self.brief.write_text(json.dumps(b), encoding="utf-8")
+        actor.write_text(json.dumps({"choice_id": ids[0]}), encoding="utf-8")
+        code, _ = self.run_cli("resolve", self.brief, frame, actor, "--recipe-out", self.out)
+        self.assertEqual(code, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_freeze_refuses_existing_destinations_or_racing_creator_without_actor_output(self):
+        from dmh.choice import freeze_plan
+        self.write_inputs()
+        selected = freeze_plan(_brief()).eligible_choice_ids[0]
+        args = ("freeze", self.brief, "--frame-out", self.out, "--eligible", selected)
+        before = set(self.root.iterdir())
+        def refused():
+            actor, controller = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(actor), contextlib.redirect_stderr(controller):
+                rc = cli.main([str(x) for x in args])
+            self.assertEqual(rc, 2)
+            self.assertEqual(actor.getvalue(), "")
+            self.assertEqual(json.loads(controller.getvalue())["status"], "fail")
+        def race(_src, out):
+            Path(out).write_bytes(b"someone else's file")
+            raise FileExistsError("test competing creator")
+        with patch("dmh.cli.os.link", side_effect=race):
+            refused()
+        self.assertEqual(set(self.root.iterdir()), before | {self.out})
+        self.assertEqual(self.out.read_bytes(), b"someone else's file")
+        refused()
+        self.assertEqual(self.out.read_bytes(), b"someone else's file")
+
+    def test_evaluate_no_recipe_no_render_shared_yes_no_unknown(self):
+        from dmh.compiler import compile_page
+        b, r = _brief(), _recipe()
+        self.write_inputs()
+        req = {"schema": "dmh.task-requirements.v1", "brief_id": b["id"], "fixed_copy": b["copy"],
+               "scope": {"artifact": "single_static_html_with_local_rasters", "entry": "index.html",
+                         "hero_anchor": "dmh-hero", "adjacent_anchor": "dmh-adjacent",
+                         "shared_static_profile": "static-local-raster-r1",
+                         "protected_original": "brief_and_asset_pack"},
+               "copy": {"policy": "exact_normalized_supplied_text",
+                        "headings": "one_required_h1_hero_and_h2_adjacent",
+                        "actions": "all_once_hero_in_supplied_order",
+                        "evidence": "complete_once_adjacent_in_supplied_order",
+                        "hero_fact_excerpt_ids": [], "optional_ui_labels": ["Notes"],
+                        "other_copy": "no_extra_factual_claims"},
+               "media": {"hero": {"required": [], "optional": [], "max": 0},
+                         "evidence": [{"id": b["evidence"][0]["id"], "required": [], "optional": [], "max": 0}]}}
+        requirements, page = self.root / "requirements.json", self.root / "index.html"
+        requirements.write_text(json.dumps(req), encoding="utf-8")
+        raw = compile_page(b, r)
+        for text, want, state in ((raw, 0, "pass"),
+                                  (raw.replace("</body>", "<p>We won seven awards.</p></body>"), 3, "UNKNOWN"),
+                                  (raw.replace("</body>", "<form></form></body>"), 1, "fail")):
+            page.write_text(text, encoding="utf-8")
+            before = page.read_bytes()
+            with patch("dmh.browser.browser_check") as browser:
+                code, result = self.run_cli("evaluate", self.brief, requirements, page)
+            self.assertEqual((code, result["static_status"]), (want, state), result)
+            self.assertEqual(result["rendered"], "UNOBSERVED")
+            self.assertFalse(result["verified_delivery"])
+            self.assertEqual(page.read_bytes(), before)
+            browser.assert_not_called()
+
+    def test_stage_separate_candidate_no_apply_exact_scope(self):
+        from dmh.project import START_MARKER, END_MARKER
+        self.write_inputs()
+        source = self.root / "source.html"
+        prefix = b"<!doctype html><html><head><title>A</title></head><body>\r\n<div>" + START_MARKER
+        suffix = END_MARKER + b"</div><footer>Keep this.</footer>\r\n</body></html>"
+        before = prefix + b"Old region." + suffix
+        source.write_bytes(before)
+        digest = hashlib.sha256(before).hexdigest()
+        def run(d, target):
+            return self.run_cli("stage-region", self.brief, self.recipe, "--source", source,
+                                "--expected-source-sha256", d, "--candidate-out", target)
+        code, _ = run("0"*64, self.out)
+        self.assertEqual(code, 2)
+        self.assertFalse(self.out.exists())
+        code, result = run(digest, self.out)
+        self.assertEqual(code, 0, result)
+        got = self.out.read_bytes()
+        self.assertTrue(got.startswith(prefix) and got.endswith(suffix))
+        self.assertNotEqual(got, before)
+        self.assertEqual(result["scope"]["after_sha256"], hashlib.sha256(got).hexdigest())
+        self.assertTrue(result["scope"]["outside_scope_bytes_equal"])
+        self.assertEqual(result["scope"]["integrated_semantics"], "UNOBSERVED")
+        self.assertFalse(result["scope"]["source_writes_performed"])
+        code, _ = run(digest, source)
+        self.assertEqual(code, 2)
+        self.assertEqual(source.read_bytes(), before)
+
+
+class ChoiceFrameTransportTests(unittest.TestCase):
+    def test_typed_codec_rejects_malformed_frame_fields_and_bad_json(self):
+        import base64
+        from dmh.choice import freeze_plan
+        from dmh.contract import ContractError
+        f = freeze_plan(_brief())
+        raw = cli._encode_frame(f)
+        self.assertEqual(cli._decode_frame(raw), f)
+        for change in ({"schema": "other"}, {"extra": True}, {"brief_bytes": "!!!"},
+                       {"brief_bytes": base64.b64encode(b"\xff").decode()},
+                       {"eligible_choice_ids": [1]}, {"eligible_choice_ids": ["x", "x"]},
+                       {"eligibility_mode": False}, {"source_plan_sha256": False}):
+            with self.subTest(change=change), self.assertRaises((ContractError, ValueError)):
+                cli._decode_frame(json.dumps({**json.loads(raw), **change}).encode())
+        for wrong in (b'{"schema":"a","schema":"b"}', b"\xff", b"["*1700 + b"]"*1700):
+            with self.assertRaises((ContractError, ValueError)):
+                cli._decode_frame(wrong)
+
+    def test_valid_typed_but_changed_identity_cannot_resolve(self):
+        from dmh.choice import freeze_plan, resolve_choice
+        from dmh.contract import ContractError
+        b = _brief()
+        f = freeze_plan(b, eligible_choice_ids=[freeze_plan(b).eligible_choice_ids[-1]])
+        raw = json.loads(cli._encode_frame(f))
+        raw["identity_sha256"] = "0"*64
+        typed = cli._decode_frame(json.dumps(raw).encode())
+        self.assertIs(type(typed.eligible_choice_ids), tuple)
+        with self.assertRaises(ContractError):
+            resolve_choice(b, typed, json.dumps({"choice_id": f.eligible_choice_ids[0]}))
+
+
 if __name__ == "__main__":
     unittest.main()
