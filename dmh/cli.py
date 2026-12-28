@@ -805,6 +805,22 @@ def _stage_region(args):
             "rendered": "UNOBSERVED", "verified_delivery": False}, 0
 
 
+def _repair_start(args):
+    from .repair_local import start_local
+    return start_local(args.brief, args.frame, args.requirements, args.run_dir,
+                       asset_root=args.assets, font_pack_root=args.font_pack_root,
+                       mode=args.mode, max_attempts=args.max_attempts), 0
+
+
+def _repair_step(args):
+    from .repair_local import step_local
+    result = step_local(args.run, args.raw_response, run_id=args.run_id,
+                        attempt=args.attempt, attempt_token=args.attempt_token)
+    status = result["status"]
+    code = 0 if status in ("STATIC_ONLY", "RENDER_PASS") else (1 if status in ("NO_CANDIDATE", "FAILED") else 3)
+    return result, code
+
+
 def _emit(result):
     if type(result) is bytes:  # exact UTF-8 packet; StringIO path for embedding.
         stream = getattr(sys.stdout, "buffer", None)
@@ -862,15 +878,32 @@ def main(argv=None) -> int:
     stage.add_argument("--source", required=True)
     stage.add_argument("--expected-source-sha256", required=True)
     stage.add_argument("--candidate-out", required=True, help="fresh candidate file; no assets copied")
+    repair_start = subs.add_parser("repair-start", help="prequalify a fresh private local run, no model or source apply")
+    repair_start.add_argument("brief")
+    repair_start.add_argument("frame")
+    repair_start.add_argument("requirements")
+    repair_start.add_argument("--run-dir", required=True, help="fresh controller-only directory")
+    repair_start.add_argument("--assets", help="explicit local pack root for offered media")
+    repair_start.add_argument("--font-pack-root", help="absolute local root for the opted-in pack only")
+    repair_start.add_argument("--mode", choices=("static_only", "supported_render"), default="static_only",
+                              help="native observation is held in this local repair stage")
+    repair_start.add_argument("--max-attempts", type=int, choices=(1, 2), default=2)
+    repair_step = subs.add_parser("repair-step", help="consume one local response in a current private run")
+    repair_step.add_argument("run")
+    repair_step.add_argument("raw_response")
+    repair_step.add_argument("--run-id", required=True)
+    repair_step.add_argument("--attempt", required=True, type=int, choices=(1, 2))
+    repair_step.add_argument("--attempt-token", required=True)
     args = parser.parse_args(argv)
     try:
         commands = {"plan": _plan, "palette": _palette, "build": _build, "check": _check, "freeze": _freeze,
-                    "resolve": _resolve, "evaluate": _evaluate, "stage-region": _stage_region}
+                    "resolve": _resolve, "evaluate": _evaluate, "stage-region": _stage_region,
+                    "repair-start": _repair_start, "repair-step": _repair_step}
         result, code = commands[args.command](args)
         _emit(result)
         return code
     except (ContractError, OSError, ValueError, UnicodeError) as exc:
-        output = sys.stderr if args.command == "freeze" else sys.stdout
+        output = sys.stderr if args.command in ("freeze", "repair-start", "repair-step") else sys.stdout
         print(_json_bytes({"status": "fail", "error": str(exc), "rendered": "UNOBSERVED",
                            "verified_delivery": False}).decode("utf-8"), end="", file=output)
         return 2
