@@ -172,6 +172,20 @@ class VerifyTests(unittest.TestCase):
         self.obs[self.cand.digest, "new-order"] = out(b'[ { "b":1.00, "a":2 } ]')
         self.assertEqual(self.check().verdict, "PASS")
 
+    def test_required_tagged_stdout_numeric_representation(self):
+        self.obs[self.base.digest, self.keep.id] = out(b'{"return":1}\n')
+        self.obs[self.cand.digest, self.keep.id] = out(b'{"return":1.0}\n')
+        ordered = self.check(Contract((self.change, replace(self.keep, compare="ordered_json"))))
+        self.assertEqual((ordered.status, ordered.verdict), ("observed_checks_passed", "PASS"))
+        self.assertEqual([(r.id, r.required, r.verdict) for r in ordered.cases],
+                         [("new-order", True, "PASS"), ("plain", True, "PASS")])
+        exact = self.check()
+        self.assertEqual((exact.status, exact.verdict), ("no_verified_patch", "FAIL"))
+        self.assertEqual([(r.id, r.required, r.verdict) for r in exact.cases],
+                         [("new-order", True, "PASS"), ("plain", True, "FAIL")])
+        self.assertEqual((exact.first_difference.id, exact.first_difference.kind,
+                          exact.first_difference.reason), ("plain", "preserve", "stdout"))
+
     def test_preserved_outcome_all_three_facets(self):
         for observation, facet in [(out(b"original"), "stdout"), (out(b"original\n",1), "exit_code"),
                                    (out(b"original\n",err=b"new warning"), "stderr")]:
