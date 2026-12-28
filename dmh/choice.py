@@ -195,8 +195,8 @@ def _domains(brief: dict, plan: dict, source_catalog: dict) -> dict:
                 # Brief v1 has no owner-declared featured-evidence priority.
                 if key == "feature_weight":
                     continue
-                image_only = region == "hero" and key == "media_aspect"
-                if image_only and all(r["variant"] != "image" for r in selected):
+                media_only = region == "hero" and key == "media_aspect"
+                if media_only and all(r["variant"] not in {"image", "ornament"} for r in selected):
                     continue
                 prior = record["params"][key]
                 if kind == "enum":
@@ -205,6 +205,12 @@ def _domains(brief: dict, plan: dict, source_catalog: dict) -> dict:
                     values = sorted(set(lo) & set(prior["values"]))
                     if region == "hero" and layout == "intro_panorama" and key == "intro_mode" and not brief["copy"]["lead"].strip():
                         values = [value for value in values if value == "center"]
+                    if region == "hero" and layout == "axis_stack" and key == "content_align":
+                        plain = sorted({r["variant"] for r in selected if r["variant"] != "ornament"})
+                        if any(r["variant"] == "ornament" for r in selected):
+                            if len(values) > 1 and plain:
+                                knobs[key] = {"values": values, "only": plain}
+                            continue  # Native flanks require fixed center alignment.
                     if len(values) > 1:
                         knobs[key] = {"values": values}
                     continue
@@ -218,11 +224,35 @@ def _domains(brief: dict, plan: dict, source_catalog: dict) -> dict:
                 if lower >= upper:
                     continue  # Fixed/no-effect values don't need an override.
                 spec = {kind: [lower, upper], "unit": prior["unit"]}
-                if image_only:
-                    spec["only"] = "image"
+                if media_only:
+                    variants = sorted({r["variant"] for r in selected} & {"image", "ornament"})
+                    spec["only"] = variants[0] if len(variants) == 1 else variants
                 knobs[key] = spec
             domains[region][layout] = knobs
     return domains
+
+
+def _treatment_domains(plan, source_catalog):
+    """Expose only the one offered native-art treatment; no treatment edits elsewhere."""
+    ids = [
+        c["id"] for c in plan["choices"]
+        if any(t["id"] == "semantic_ornament" and t["target"] == "hero"
+               for t in c["recipe"]["treatments"])
+    ]
+    if not ids:
+        return {}
+    params = next((x["params"] for x in source_catalog["treatments"]
+                   if x["id"] == "semantic_ornament" and "hero" in x["targets"]), None)
+    if not params:
+        raise ContractError("choice: missing ornament treatment domain")
+    knobs = {}
+    for name in ("form", "relief"):
+        values = sorted(params[name]["values"])
+        if len(values) > 1:
+            knobs[name] = {"values": values}
+    if params["repeats"]["min"] < params["repeats"]["max"]:
+        knobs["repeats"] = {"integer": [params["repeats"]["min"], params["repeats"]["max"]], "unit": "count"}
+    return {"semantic_ornament": {"choice_ids": ids, "knobs": knobs}}
 
 
 def _packet(brief, plan, source_catalog):
@@ -257,9 +287,10 @@ def _packet(brief, plan, source_catalog):
             "hero": {k: v for k, v in recipe["hero"].items() if k != "action_ids"},
             "adjacent": {k: v for k, v in recipe["adjacent"].items() if k != "evidence_ids"},
             "theme": compact_theme,
-            "treatments": [{k: v for k, v in t.items() if k != "knobs"} for t in recipe["treatments"]],
+            "treatments": [t if t["knobs"] else {k: v for k, v in t.items() if k != "knobs"}
+                           for t in recipe["treatments"]],
         })
-    return {
+    packet = {
         "schema": "dmh.choice_packet.v1",
         "plan": header, "shared": shared, "palettes": palettes, "choices": cards,
         "knob_domains": _domains(brief, plan, source_catalog),
@@ -276,6 +307,13 @@ def _packet(brief, plan, source_catalog):
             if cards else "No eligible choices; no response is admitted."
         ),
     }
+    treatment_domains = _treatment_domains(plan, source_catalog)
+    if treatment_domains:
+        packet["treatment_domains"] = treatment_domains
+        packet["response"] += (" Only for IDs listed in treatment_domains.semantic_ornament.choice_ids, "
+                               "optional overrides.treatments.semantic_ornament is an object "
+                               "using its listed knobs. Never add or remove treatments.")
+    return packet
 
 
 def expand_packet_plan(packet: dict) -> dict:
@@ -297,7 +335,7 @@ def expand_packet_plan(packet: dict) -> dict:
                     "palette": packet["palettes"][theme["palette_id"]],
                     "font_pair": theme["font_pair"], "density": density,
                 },
-                "treatments": [{**t, "knobs": {}} for t in card["treatments"]],
+                "treatments": [{**t, "knobs": t.get("knobs", {})} for t in card["treatments"]],
             }
             plan["choices"].append({"id": card["id"], "reason": card["reason"], "recipe": recipe})
         # Return independent values rather than borrowing the supplied packet's objects.
@@ -409,7 +447,12 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
     base = validate_recipe(selected, brief)
     if canonical_bytes(base) != canonical_bytes(selected):
         raise ContractError("choice: frozen recipe is not normalized")
-    overrides = _fields(action.get("overrides", {}), set(), {"hero", "adjacent", "theme"})
+    ornament_domain = packet.get("treatment_domains", {}).get("semantic_ornament", {})
+    ornament_offered = key in ornament_domain.get("choice_ids", ())
+    allowed = {"hero", "adjacent", "theme"}
+    if ornament_offered:
+        allowed.add("treatments")
+    overrides = _fields(action.get("overrides", {}), set(), allowed)
     for region in ("hero", "adjacent"):
         data = _fields(overrides.get(region, {}), set(), {"knobs"})
         knobs = data.get("knobs", {})
@@ -420,13 +463,27 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
             rule = domains[name]
             if (
                 name not in entry["knobs"] or name == "feature_weight"
-                or (name == "media_aspect" and entry["variant"] != "image")
+                or (name == "media_aspect" and entry["variant"] not in {"image", "ornament"})
                 or (name == "columns" and (type(value) is not int or value > len(brief["evidence"])))
-                or ("only" in rule and entry["variant"] != rule["only"])
+                or ("only" in rule and entry["variant"] not in
+                    (rule["only"] if type(rule["only"]) is list else [rule["only"]]))
                 or not _within(value, rule)
             ):
                 raise ContractError("choice: irrelevant or out-of-domain layout knob")
             entry["knobs"][name] = value
+    if "treatments" in overrides:
+        treatment_edits = _fields(overrides["treatments"], set(), {"semantic_ornament"})
+        if "semantic_ornament" in treatment_edits:
+            matches = [t for t in base["treatments"]
+                       if t["id"] == "semantic_ornament" and t["target"] == "hero"]
+            if len(matches) != 1:
+                raise ContractError("choice: no unique offered ornament")
+            domain = ornament_domain["knobs"]
+            knobs = _fields(treatment_edits["semantic_ornament"], set(), set(domain))
+            for name, value in knobs.items():
+                if name not in matches[0]["knobs"] or not _within(value, domain[name]):
+                    raise ContractError("choice: out-of-domain ornament knob")
+                matches[0]["knobs"][name] = value
     theme = _fields(overrides.get("theme", {}), set(), {"font_pair", "density", "palette"})
     for key in ("font_pair", "density"):
         if key in theme:

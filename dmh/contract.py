@@ -33,7 +33,7 @@ PALETTE_ROLES = (
     "canvas", "surface", "ink", "muted", "accent", "accent_ink", "border",
 )
 TREATMENT_IDS = frozenset({
-    "subject_slot", "editorial_type", "quiet_seam", "ink_outline",
+    "subject_slot", "editorial_type", "quiet_seam", "ink_outline", "semantic_ornament",
 })
 RESERVED_COMPONENTS = frozenset(
     {"con", "prn", "aux", "nul"}
@@ -199,13 +199,18 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
         "adjacent_lead": _text(c["adjacent_lead"], "brief.copy.adjacent_lead", 1200, allow_empty=True),
     }
     con = _object(b["constraints"], "brief.constraints",
-                  {"allow_media", "tone", "preserve_marker_scope"})
+                  {"allow_media", "tone", "preserve_marker_scope"}, {"allow_ornament"})
     constraints = {
         "allow_media": _boolean(con["allow_media"], "brief.constraints.allow_media"),
         "tone": _text(con["tone"], "brief.constraints.tone", 200, allow_empty=True),
         "preserve_marker_scope": _boolean(con["preserve_marker_scope"],
                                           "brief.constraints.preserve_marker_scope"),
     }
+    # Do not insert a default field into previously valid normalized briefs.
+    # Native decoration and raster media are separate explicit permissions.
+    if "allow_ornament" in con:
+        constraints["allow_ornament"] = _boolean(
+            con["allow_ornament"], "brief.constraints.allow_ornament")
     if not constraints["preserve_marker_scope"]:
         _error("brief.constraints.preserve_marker_scope", "must be true in the first slice")
 
@@ -314,6 +319,13 @@ _ADJACENT_KNOBS = {
 }
 
 
+_ORNAMENT_KNOBS = {
+    "form": ("enum", {"fold", "weave"}, None, None),  # explicit, no silent form default
+    "relief": ("enum", {"contour", "layered"}, None, "contour"),
+    "repeats": ("integer", 3, 5, 3),
+}
+
+
 def _knobs(raw: Any, where: str, specs: dict[str, tuple]) -> dict[str, Any]:
     supplied = _object(raw, where, set(), set(specs))
     result: dict[str, Any] = {}
@@ -359,9 +371,11 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
         "layout", "variant", "media_id", "action_ids", "knobs",
     })
     hero_layout = _enum(h["layout"], set(_HERO_KNOBS), "recipe.hero.layout")
-    hero_variant = _enum(h["variant"], {"text", "image", "facts"}, "recipe.hero.variant")
+    hero_variant = _enum(h["variant"], {"text", "image", "facts", "ornament"}, "recipe.hero.variant")
     if hero_layout == "intro_panorama" and hero_variant != "image":
         _error("recipe.hero.variant", "intro_panorama requires an actual wide image")
+    if hero_variant == "ornament" and not b["constraints"].get("allow_ornament", False):
+        _error("recipe.hero.variant", "native ornament requires explicit brief permission")
     hero_media = h["media_id"]
     if hero_variant == "image":
         if not allow_media:
@@ -393,6 +407,9 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
                                  [a["id"] for a in b["actions"]]),
         "knobs": _knobs(h["knobs"], "recipe.hero.knobs", _HERO_KNOBS[hero_layout]),
     }
+    if (hero_variant == "ornament" and hero_layout == "axis_stack"
+            and hero["knobs"]["content_align"] != "center"):
+        _error("recipe.hero.knobs.content_align", "axis ornament requires centered content")
     if (hero_layout == "intro_panorama"
             and hero["knobs"]["intro_mode"] == "split_decision"
             and not b["copy"]["lead"].strip()):
@@ -459,8 +476,19 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
             _error(where, "quiet_seam is adjacent-only")
         if tid == "ink_outline" and region["layout"] not in {"split", "ruled_ledger", "evidence_grid"}:
             _error(where, "ink_outline requires a split, grid, or ledger layout")
-        _object(tr["knobs"], where + ".knobs", set())
-        treatments.append({"id": tid, "target": target, "knobs": {}})
+        if tid == "ink_outline" and target == "hero" and hero_variant == "ornament":
+            _error(where, "hero ornament excludes another hero outline treatment")
+        if tid == "semantic_ornament":
+            if target != "hero" or hero_variant != "ornament":
+                _error(where, "semantic_ornament requires the hero ornament variant")
+            _object(tr["knobs"], where + ".knobs", {"form"}, {"relief", "repeats"})
+            knobs = _knobs(tr["knobs"], where + ".knobs", _ORNAMENT_KNOBS)
+        else:
+            _object(tr["knobs"], where + ".knobs", set())
+            knobs = {}
+        treatments.append({"id": tid, "target": target, "knobs": knobs})
+    if hero_variant == "ornament" and ("semantic_ornament", "hero") not in seen:
+        _error("recipe.treatments", "hero ornament requires exactly one semantic_ornament treatment")
 
     return {
         "schema": schema, "brief_id": brief_id,

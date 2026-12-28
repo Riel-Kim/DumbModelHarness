@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -549,6 +550,181 @@ class IntroPanoramaContractTests(unittest.TestCase):
         b["constraints"]["preserve_marker_scope"] = False
         with self.assertRaisesRegex(ContractError, "brief.constraints.preserve_marker_scope"):
             validate_recipe(r, b)
+
+
+
+class OrnamentContractTests(unittest.TestCase):
+    @staticmethod
+    def _inputs():
+        b, r = brief_fixture(), recipe_fixture()
+        b["constraints"]["allow_media"] = False
+        b["constraints"]["allow_ornament"] = True
+        b["assets"] = []
+        for item in b["evidence"]:
+            item["asset_id"] = None
+        r["hero"].update(variant="ornament", media_id=None)
+        r["treatments"].append({"id": "semantic_ornament", "target": "hero",
+                                "knobs": {"form": "fold"}})
+        return b, r
+
+    def test_frozen_legacy_normalized_identity_exact(self):
+        def digest(value):
+            raw = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+            return hashlib.sha256(raw).hexdigest()
+        b = brief_fixture()
+        self.assertEqual(digest(validate_brief(b)),
+                         "ce9cf8fa48e48dfa283175fa4bb8a6b50dc147c490f83c6fd63c3c44b0d2561b")
+        self.assertEqual(digest(validate_recipe(recipe_fixture(), b)),
+                         "22722e4f624ace0b4d333de57bfd2390421c2d5c446605a5e8de6218a5f5be27")
+
+    def test_brief_ornament_permission_optional_exact_boolean(self):
+        b = brief_fixture()
+        empty = validate_brief(b)
+        self.assertNotIn("allow_ornament", empty["constraints"])
+        for flag in (False, True):
+            b["constraints"]["allow_ornament"] = flag
+            result = validate_brief(b)
+            self.assertIs(result["constraints"]["allow_ornament"], flag)
+            # Opt-in may be recorded even when the recipe remains text-only.
+            self.assertEqual(validate_recipe(recipe_fixture(), b),
+                             validate_recipe(recipe_fixture(), empty))
+            result["constraints"].pop("allow_ornament")
+            self.assertEqual(result, empty)
+            self.assertIs(b["constraints"]["allow_ornament"], flag)
+        for flag in (None, 1, 0, "true", "false", [], {}):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ContractError, "allow_ornament"):
+                b["constraints"]["allow_ornament"] = flag
+                validate_brief(b)
+
+    def test_valid_ornament_shapes_modes_defaults_and_full_normalization(self):
+        for layout, aligns in (("axis_stack", ("center",)), ("split", ("start", "center"))):
+            for form in ("fold", "weave"):
+                for align in aligns:
+                    with self.subTest(layout=layout, form=form, align=align):
+                        b, r = self._inputs()
+                        r["hero"].update(layout=layout, knobs={"content_align": align})
+                        r["treatments"][-1]["knobs"] = {"form": form}
+                        saved_b, saved_r = copy.deepcopy(b), copy.deepcopy(r)
+                        result = validate_recipe(r, b)
+                        expected = {"form": form, "relief": "contour", "repeats": 3}
+                        self.assertEqual(result["treatments"][-1]["knobs"], expected)
+                        self.assertEqual(result["hero"]["action_ids"], r["hero"]["action_ids"])
+                        self.assertEqual(result["adjacent"]["evidence_ids"], r["adjacent"]["evidence_ids"])
+                        self.assertIsNone(result["hero"]["media_id"])
+                        self.assertEqual(validate_recipe(result, b), result)
+                        self.assertEqual((b,r), (saved_b,saved_r))
+                        for repeats in (3, 4, 5):
+                            r["treatments"][-1]["knobs"] = {"form": form, "relief": "layered", "repeats": repeats}
+                            self.assertEqual(validate_recipe(r,b)["treatments"][-1]["knobs"],
+                                             r["treatments"][-1]["knobs"])
+
+    def test_ornament_requires_permission_not_inferred_from_media(self):
+        for allow_media in (False, True):
+            for permission in (False, None):
+                b, r = self._inputs()
+                b["constraints"]["allow_media"] = allow_media
+                if permission is None:
+                    b["constraints"].pop("allow_ornament")
+                else:
+                    b["constraints"]["allow_ornament"] = permission
+                with self.subTest(allow_media=allow_media, permission=permission):
+                    with self.assertRaisesRegex(ContractError, "explicit brief permission"):
+                        validate_recipe(r, b)
+
+    def test_ornament_independent_raster_gate_and_genuine_adjacent_image(self):
+        # Decoration is not a raster. Real adjacent image treatment remains
+        # available only with the separate pre-existing file-image permission.
+        b, r = brief_fixture(), recipe_fixture()
+        b["constraints"]["allow_ornament"] = True
+        r["hero"].update(layout="split", variant="ornament", media_id=None)
+        r["treatments"] += [
+            {"id": "semantic_ornament", "target": "hero", "knobs": {"form": "weave"}},
+            {"id": "ink_outline", "target": "adjacent", "knobs": {}},
+            {"id": "subject_slot", "target": "adjacent", "knobs": {}},
+        ]
+        r["adjacent"].update(layout="evidence_grid", variant="image", knobs={})
+        self.assertEqual(validate_recipe(r, b)["adjacent"]["variant"], "image")
+        b["constraints"]["allow_media"] = False
+        with self.assertRaisesRegex(ContractError, "recipe.adjacent.variant"):
+            validate_recipe(r, b)
+        r["adjacent"]["variant"] = "text"
+        r["treatments"].pop()
+        self.assertEqual(validate_recipe(r, b)["hero"]["variant"], "ornament")
+
+    def test_ornament_wrong_layout_alignment_and_raster_refused(self):
+        for field, invalid in (("layout", "intro_panorama"),
+                               ("knobs", {"content_align": "start"}),
+                               ("media_id", "paper-one")):
+            b, r = self._inputs()
+            r["hero"][field] = invalid
+            with self.subTest(field=field, invalid=invalid), self.assertRaises(ContractError):
+                validate_recipe(r, b)
+        b, r = self._inputs()
+        r["adjacent"]["variant"] = "ornament"
+        with self.assertRaisesRegex(ContractError, "recipe.adjacent.variant"):
+            validate_recipe(r, b)
+
+    def test_missing_duplicate_wrong_target_and_competing_treatments_refused(self):
+        for mode in ("missing", "duplicate", "wrong target", "outline", "subject slot"):
+            b, r = self._inputs()
+            item = r["treatments"][-1]
+            if mode == "missing":
+                r["treatments"].pop()
+            elif mode == "duplicate":
+                r["treatments"].append(copy.deepcopy(item))
+            elif mode == "wrong target":
+                item["target"] = "adjacent"
+            else:
+                r["treatments"].append({"id": "ink_outline" if mode == "outline" else "subject_slot",
+                                        "target": "hero", "knobs": {}})
+                r["hero"]["layout"] = "split"
+            with self.subTest(mode=mode), self.assertRaisesRegex(ContractError, "recipe.treatments"):
+                validate_recipe(r, b)
+        for variant in ("text", "facts", "image"):
+            b, r = self._inputs()
+            if variant == "image":
+                b = brief_fixture()
+                b["constraints"]["allow_ornament"] = True
+                r["hero"]["media_id"] = "paper-one"
+            r["hero"]["variant"] = variant
+            with self.subTest(variant=variant), self.assertRaisesRegex(ContractError, "recipe.treatments"):
+                validate_recipe(r, b)
+
+    def test_form_explicit_typed_knobs_bounds_and_no_geometry_or_copy(self):
+        for knobs in ({}, {"form": None}, {"form": False}, {"form": "gather"},
+                      {"form": "grow"}, {"form": "logo"}, {"form": ["fold"]},
+                      {"form": "fold", "relief": "gradient"}, {"form": "fold", "relief": None},
+                      {"form": "fold", "repeats": False}, {"form": "fold", "repeats": "3"},
+                      {"form": "fold", "repeats": 3.0}, {"form": "fold", "repeats": 2},
+                      {"form": "fold", "repeats": 6}, {"form": "fold", "repeats": float("nan")},
+                      {"form": "fold", "path": "M 0 0"}, {"form": "fold", "css": "width:10px"},
+                      {"form": "fold", "text": "new claim"}, {"form": "fold", "asset": "x.png"}):
+            b, r = self._inputs()
+            r["treatments"][-1]["knobs"] = knobs
+            with self.subTest(knobs=knobs), self.assertRaisesRegex(ContractError, "recipe.treatments"):
+                validate_recipe(r, b)
+
+    def test_ornament_preserves_action_evidence_scope_and_legacy_domains(self):
+        b, r = self._inputs()
+        for layout, end in (("axis_stack", {"text_width": 0.78, "stage_height": 0.58}),
+                            ("split", {"lead_weight": 0.63, "gap_w": 0.085, "media_aspect": 2.4})):
+            r["hero"].update(layout=layout, knobs=end)
+            normalized = validate_recipe(r, b)
+            for key, value in end.items():
+                self.assertEqual(normalized["hero"]["knobs"][key], value)
+        for region, field, ids in (("hero", "action_ids", []), ("hero", "action_ids", ["home","explore"]),
+                                   ("adjacent", "evidence_ids", ["surface"]),
+                                   ("adjacent", "evidence_ids", ["surface","fiber"])):
+            b, r = self._inputs()
+            r[region][field] = ids
+            with self.subTest(region=region, ids=ids), self.assertRaisesRegex(ContractError, "must preserve"):
+                validate_recipe(r, b)
+        b, r = self._inputs()
+        b["constraints"]["preserve_marker_scope"] = False
+        with self.assertRaisesRegex(ContractError, "preserve_marker_scope"):
+            validate_recipe(r, b)
+
 
 
 class LoaderTests(unittest.TestCase):

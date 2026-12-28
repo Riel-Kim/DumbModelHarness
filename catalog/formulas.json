@@ -8,7 +8,8 @@
         "layout": "axis_stack",
         "variants": [
           "text",
-          "image"
+          "image",
+          "ornament"
         ],
         "evidence_ids": [
           "F20A",
@@ -48,7 +49,8 @@
         "variants": [
           "text",
           "image",
-          "facts"
+          "facts",
+          "ornament"
         ],
         "evidence_ids": [
           "L2-04",
@@ -293,6 +295,43 @@
         "Study30/R1 distinct readable outlined cards with deliberate offset shadow and unobstructed text."
       ],
       "params": {}
+    },
+    {
+      "id": "semantic_ornament",
+      "targets": [
+        "hero"
+      ],
+      "evidence_ids": [
+        "L2-04",
+        "L3-12",
+        "F19A"
+      ],
+      "observed": [
+        "Study07: separate focal original outline with protected copy and action; Study15: centered copy with independent perimeter drawing; Study19: coherent connecting gesture, not an inferred semantic graph.",
+        "Development-only native, decorative CSS construction; no reference art or fabricated data. Two material operations, each bounded and opt-in; actual visual qualification pending."
+      ],
+      "params": {
+        "form": {
+          "values": [
+            "fold",
+            "weave"
+          ],
+          "default": "fold"
+        },
+        "relief": {
+          "values": [
+            "contour",
+            "layered"
+          ],
+          "default": "contour"
+        },
+        "repeats": {
+          "unit": "count",
+          "min": 3,
+          "max": 5,
+          "default": 3
+        }
+      }
     }
   ],
   "deferred": [
