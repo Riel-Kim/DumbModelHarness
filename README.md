@@ -1,26 +1,44 @@
 # DumbModelHarness
 
-A design-formula harness for smaller coding models. We want to help a limited model build original, high-quality landing pages using measured design relationships, compatible formulas and rendered feedback—not a longer style prompt.
+A design-formula harness for smaller coding models. The aim is to help a limited model produce original, well-composed landing pages through measured design relationships, compatible choices and rendered feedback, rather than a longer style prompt.
 
-**Status:** New project bootstrap. No selected reference corpus, validated formulas, reconstruction-quality result, or model-quality improvement has been established. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177) and [the roadmap](ROADMAP.md).
+**Status: first executable research prototype.** The current slice selects compatible layouts, compiles a typed recipe into fresh static HTML/CSS, and checks the resulting artifact. It is not yet a validated Luna Low improvement or a full frontend agent. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177) and [the roadmap](ROADMAP.md).
 
-## Initial scope
+## Quick start
 
-Landing-page hero and an adjacent section, in a single web stack at fixed desktop and mobile viewports. The first milestone is reference research and curation, not a generic template generator.
+Python 3.11 or newer. The core uses the standard library; no model API is needed to try this example.
 
-## Workflow
+```sh
+python -m dmh plan examples/reading-guide.brief.json
+python -m dmh build examples/reading-guide.brief.json examples/reading-guide.recipe.json --out example-output
+python -m dmh check examples/reading-guide.brief.json examples/reading-guide.recipe.json --page example-output/index.html --browser none
+python -m unittest discover -s tests -v
+```
 
-1. Research open-source tools and public reference sources. Collect about 200 distinct candidate landing pages.
-2. Review the actual visual design and shortlist about 30 based on composition, hierarchy, typography, visual rhythm and suitability for study.
-3. Independently recreate each selected reference and compare its rendered result at fixed viewport sizes and states. Use fresh implementation and original or appropriately licensed substitute visuals; keep a record of any fidelity gaps. Do not copy reference source code, artwork, logos or distinctive text into the product.
-4. Extract the measured layout, responsive behavior, color relationships and composable rules. Design the formula representation and harness around that evidence.
-5. Build the formula-driven selection, composition, render, check, and bounded correction workflow.
-6. Give the same small model new landing-page briefs, compare under matched conditions, and revise the harness where independent results expose weaknesses.
+Open the generated `example-output/index.html` in your browser. Use a **new** output directory on each build. The last check intentionally exits with code 3 when static checks pass but browser observation is unavailable or disabled. It does not report delivered/verified design quality.
 
-Font candidates will include Korean and English web-design typefaces with verified free-use and web-embedding terms. Visual quality, functional checks, and reference reconstruction fidelity are distinct outcomes.
+An optional browser adapter can be used via `--browser auto` if Playwright and its supported Chromium are already installed and usable in your environment. The adapter does not install a browser, disable its sandbox, or silently substitute another renderer. Its native launch was **not qualified** in the development environment; a successful compile or a simulated browser unit test is not a successful runtime measurement.
+
+## How it works
+
+- **Brief:** approved copy, actual local actions, evidence records and authorized raster assets.
+- **Plan:** several compatible, distinct layout/role choices. Selection is deterministic and does not claim to score beauty.
+- **Recipe:** region layout and variant, a few bounded geometry knobs, semantic palette, typography pairing and compatible treatments.
+- **Compile:** fresh semantic HTML/CSS, scoped styles, responsive flow and local links. No model-authored JavaScript or downloaded page code.
+- **Check:** independent static content/asset/action checks and an optional real browser observation; explicit failure or unobserved status.
+
+The current compiler implements centered and asymmetric split heroes, with ruled ledger, evidence grid and split adjacent layouts; it uses locale-aware system font stacks. [Font research](research/fonts.json) records free web-typeface candidates, not installed font availability. The evidence catalog tracks additional mechanisms without activating them as untested layouts.
+
+This is deliberately a fresh-output prototype. It does not yet replace an existing application's source or validate marker-bounded integration. A fragment compiler is available for the caller's controlled integration. Model selection/correction and a common direct-versus-harness run are subsequent steps.
+
+## Evidence, not claims
+
+We screened 209 candidate entries; 188 received appearance ratings, including partial evidence. Thirty original study pages passed bounded independent AI visual review of selected desktop hero/adjacent states and our own narrow CSS-viewport paths. We recorded 61 raw technique candidates, decomposed into reusable geometry, treatment and behavior families. These counts do not mean 61 implemented or qualified formulas.
+
+For this prototype, 82 local tests passed, including simulated or unavailable-browser cases. A development matrix of 448 inputs produced 1,656 contract-admitted recipes which compiled deterministically and passed static checks. Two new original development pages and a long Korean text stress case were visually inspected in a managed desktop/narrow preview; the native automated browser adapter was unobserved. These are engineering and bounded design-study observations, not human ratings, device/accessibility certification, or evidence that a model produces better designs.
+
+Reference materials, recreated study pages, and generated development images are not distributed. Public references are for observation and analysis; elements and third-party licenses retain their own rights. The MIT license covers this project's authored material.
 
 ## Contributing
 
-Start from the roadmap and the current milestone. Contributions should be small, reproducible, and evidence-backed. Public references are for observation and analysis; third-party code, images, fonts and other assets retain their own rights. Avoid unauthorized collection or copying. Report uncertainties and failed checks, rather than treating a generated page or a successful render as evidence of model-quality improvement.
-
-The MIT license covers this project's authored material.
+Keep changes small, reproducible and evidence-backed. Start from the roadmap. Report failed or unobserved checks, preserve original inputs, and distinguish static acceptance, measured rendering, visual preference, and model performance.

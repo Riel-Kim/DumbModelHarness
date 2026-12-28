@@ -1,0 +1,23 @@
+# Formula composition
+
+The formula catalog is data linked to study evidence, not a set of saved reference pages. Its development-slice entries deliberately separate proposed tunable ranges from observations and deferred capabilities.
+
+## Topology and roles
+
+Primary hero study families: central axis stack; asymmetric semantic split; intro band into a broad media plane; reserved editorial rail; focal island within an evidence field; finite state/pinned subject; finite horizontal sequence.
+
+Adjacent families: statement/continuity bridge; weighted or equal evidence grid; paired evidence frame; ordered evidence stream; ruled information ledger; semantic connector graph; placed media mosaic; finite horizontal filmstrip.
+
+These are region contracts, not necessarily separate renderer implementations. A split layout, for example, can host claim and asset in the hero or a paired evidence role in the adjacent region. A finite local strip can be shared across supported regions when its state and reading order are qualified. Layout families are composed with independent treatments where useful, not a theme per reference website.
+
+First slice supports `axis_stack` and `split` hero plus `ruled_ledger`, `evidence_grid` and `split` adjacent. Real role availability determines the layout variant; an optional image need not be used in an intentionally text-led recipe. The catalog records advanced mechanisms as deferred evidence, not options that the current compiler promises to render.
+
+## Knobs and guards
+
+A recipe carries region-sensitive numerical settings such as title width, split weight, gap, media aspect, ledger row padding and evidence-grid weight. It also carries a semantic palette and locale-aware typography. Ranges are scoped development proposals, not guaranteed measurements at all widths. Actual content drives height, responsive reflow and word wrapping.
+
+Shared review concerns are real text fit, fold and section rhythm, actual authorized media completeness and subject framing, readability/contrast in the composed field, and actual reachable local actions. Hard failures are separate from visual craft warnings. A nominal flat palette contrast check does not certify composite image contrast, accessibility, or elegance.
+
+Choose a new composition from the meaning of the brief and the form of its evidence. A reading-format roster is a useful ledger; a tactile image or specimen collection can justify a real split plus weighted grid. Neither requires copying a reference page, arbitrary decorative filler, or fabricated proof.
+
+See `catalog/formulas.json` for current evidence IDs, selected region variants, and explicitly deferred capabilities.

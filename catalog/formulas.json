@@ -1,0 +1,365 @@
+{
+  "schema": "dmh.catalog.v1",
+  "version": "0.1.0",
+  "qualification": "development_slice_unverified",
+  "regions": {
+    "hero": [
+      {
+        "layout": "axis_stack",
+        "variants": [
+          "text",
+          "image"
+        ],
+        "evidence_ids": [
+          "F20A",
+          "L1.01",
+          "L2-01",
+          "L3-12",
+          "L2-06"
+        ],
+        "observed": [
+          "Study20/R3: centered editorial headline 850×206 and CTA y619 in 859px hero, no photograph.",
+          "Study06: centered atmospheric hero, headline width760px and proof y720.76 at H936; the first slice uses a separate static image, not a live proof."
+        ],
+        "params": {
+          "text_width": {
+            "unit": "ratio",
+            "min": 0.34,
+            "max": 0.78,
+            "default": 0.6
+          },
+          "stage_height": {
+            "unit": "viewport-height-ratio",
+            "min": 0.58,
+            "max": 1,
+            "default": 0.78
+          },
+          "content_align": {
+            "values": [
+              "center",
+              "start"
+            ],
+            "default": "center"
+          }
+        }
+      },
+      {
+        "layout": "split",
+        "variants": [
+          "text",
+          "image",
+          "facts"
+        ],
+        "evidence_ids": [
+          "L2-04",
+          "L3-09",
+          "L5-B",
+          "L6-08",
+          "L1.06"
+        ],
+        "observed": [
+          "Study07: claim and original illustration columns approx 597.5/621.44px with 53px gap.",
+          "Study29: 510px text zone x48 and separate contextual media, narrow copy before media."
+        ],
+        "params": {
+          "lead_weight": {
+            "unit": "ratio",
+            "min": 0.36,
+            "max": 0.63,
+            "default": 0.5
+          },
+          "gap_w": {
+            "unit": "ratio",
+            "min": 0.025,
+            "max": 0.085,
+            "default": 0.05
+          },
+          "media_aspect": {
+            "unit": "ratio",
+            "min": 1,
+            "max": 2.4,
+            "default": 1.4
+          },
+          "content_align": {
+            "values": [
+              "start",
+              "center"
+            ],
+            "default": "start"
+          }
+        }
+      }
+    ],
+    "adjacent": [
+      {
+        "layout": "ruled_ledger",
+        "variants": [
+          "text",
+          "facts"
+        ],
+        "evidence_ids": [
+          "L2-03",
+          "L3-10",
+          "L1.04"
+        ],
+        "observed": [
+          "Study02/R4: three ruled proof rows at y370.28/448.28/526.28 in settled adjacent view; 78px row spacing, distinct data roles.",
+          "Observed source rows/ledger are structural examples; full inspector and control behavior are not part of this variant."
+        ],
+        "params": {
+          "label_weight": {
+            "unit": "ratio",
+            "min": 0.28,
+            "max": 0.45,
+            "default": 0.33
+          },
+          "row_pad_px": {
+            "unit": "css-px",
+            "min": 16,
+            "max": 36,
+            "default": 24
+          }
+        }
+      },
+      {
+        "layout": "evidence_grid",
+        "variants": [
+          "text",
+          "image",
+          "facts"
+        ],
+        "evidence_ids": [
+          "L2-05",
+          "L2-07",
+          "L5-E",
+          "L6-09",
+          "F20B"
+        ],
+        "observed": [
+          "Study08/R3: distinct catalog art grid with 3-column category chooser; first slice uses ordinary static complete evidence cards, not chooser controls.",
+          "Study30/R1: four equal cards 252×433, horizontal gap24; narrow natural stacking."
+        ],
+        "params": {
+          "columns": {
+            "unit": "count",
+            "min": 2,
+            "max": 3,
+            "default": 2
+          },
+          "gap_px": {
+            "unit": "css-px",
+            "min": 12,
+            "max": 28,
+            "default": 20
+          },
+          "feature_weight": {
+            "unit": "ratio",
+            "min": 1,
+            "max": 2,
+            "default": 1
+          }
+        }
+      },
+      {
+        "layout": "split",
+        "variants": [
+          "text",
+          "image",
+          "facts"
+        ],
+        "evidence_ids": [
+          "L1.09",
+          "L3-07",
+          "L5-I",
+          "L5-C"
+        ],
+        "observed": [
+          "Study05/R2: original evidence panel x518.16, width797 height536, adjoining independent caption. Sticky continuity is not implemented by this static split.",
+          "Study25: original metadata evidence cards carry labeled, meaningful source details."
+        ],
+        "params": {
+          "lead_weight": {
+            "unit": "ratio",
+            "min": 0.4,
+            "max": 0.6,
+            "default": 0.5
+          },
+          "gap_w": {
+            "unit": "ratio",
+            "min": 0.025,
+            "max": 0.085,
+            "default": 0.04
+          }
+        }
+      }
+    ]
+  },
+  "treatments": [
+    {
+      "id": "subject_slot",
+      "targets": [
+        "hero",
+        "adjacent"
+      ],
+      "evidence_ids": [
+        "L3-04",
+        "L5-B",
+        "L6-06"
+      ],
+      "observed": [
+        "Separate original focal subject and protected reading surface; crop mapping is a declared media role."
+      ],
+      "params": {}
+    },
+    {
+      "id": "editorial_type",
+      "targets": [
+        "hero",
+        "adjacent"
+      ],
+      "evidence_ids": [
+        "F20A",
+        "L1.06",
+        "L6-08"
+      ],
+      "observed": [
+        "Study20/R3 expressive display hierarchy, actual ink fitting and complete text preserved in reflow."
+      ],
+      "params": {}
+    },
+    {
+      "id": "quiet_seam",
+      "targets": [
+        "adjacent"
+      ],
+      "evidence_ids": [
+        "L1.02",
+        "L3-07",
+        "L5-A"
+      ],
+      "observed": [
+        "Continuity divider guides a genuine next evidence chapter; no empty transition screen required."
+      ],
+      "params": {}
+    },
+    {
+      "id": "ink_outline",
+      "targets": [
+        "hero",
+        "adjacent"
+      ],
+      "evidence_ids": [
+        "L2-05",
+        "L6-09"
+      ],
+      "observed": [
+        "Study30/R1 distinct readable outlined cards with deliberate offset shadow and unobstructed text."
+      ],
+      "params": {}
+    }
+  ],
+  "deferred": [
+    {
+      "family": "media_band",
+      "evidence_ids": [
+        "L2-10",
+        "L5-D"
+      ],
+      "reason": "Cross-region wide media/intro contract not implemented."
+    },
+    {
+      "family": "reading_rail",
+      "evidence_ids": [
+        "L1.03",
+        "L1.05",
+        "L1.08",
+        "L3-01"
+      ],
+      "reason": "Shared lane, navigation and sticky/release semantics not implemented."
+    },
+    {
+      "family": "focus_field",
+      "evidence_ids": [
+        "L2-08",
+        "L6-01",
+        "L3-06",
+        "L6-04"
+      ],
+      "reason": "Independent asset constellation/wall, subdivision and placed structure not implemented."
+    },
+    {
+      "family": "state_stage",
+      "evidence_ids": [
+        "F18A",
+        "F18B",
+        "L5-H",
+        "L6-03",
+        "L2-02",
+        "L2-11"
+      ],
+      "reason": "Registered scenes, linked selected states and finite release not implemented."
+    },
+    {
+      "family": "ordered_stream",
+      "evidence_ids": [
+        "F16B",
+        "F19B",
+        "L3-13",
+        "L5-G"
+      ],
+      "reason": "Dedicated ordered media progression not implemented."
+    },
+    {
+      "family": "filmstrip",
+      "evidence_ids": [
+        "L3-03"
+      ],
+      "reason": "Finite horizontal traversal and keyboard/narrow behavior not implemented."
+    },
+    {
+      "family": "semantic_graph",
+      "evidence_ids": [
+        "F19A",
+        "L3-05"
+      ],
+      "reason": "Verified semantic edges and convergence not implemented."
+    },
+    {
+      "family": "placed_mosaic",
+      "evidence_ids": [
+        "F17B",
+        "L6-07"
+      ],
+      "reason": "Independent placed overlap and negative-space geometry not implemented."
+    },
+    {
+      "family": "advanced_treatments",
+      "evidence_ids": [
+        "L1.04",
+        "L1.07",
+        "L2-09",
+        "L3-02",
+        "F17A",
+        "F16A",
+        "L3-08",
+        "L6-02",
+        "L6-05"
+      ],
+      "reason": "Measured ink silhouettes, decorative bridges/masks, reserved rails, local controls and other specialized variants not implemented."
+    },
+    {
+      "family": "grouped_proof_slab",
+      "evidence_ids": [
+        "L3-11"
+      ],
+      "reason": "Single inverted surface with internal grouped proof columns is not the first-slice independent-card grid."
+    },
+    {
+      "family": "atmospheric_proof",
+      "evidence_ids": [
+        "L5-F"
+      ],
+      "reason": "Composite photograph-backed proof with separate protected reading zones is not the first-slice solid-surface split."
+    }
+  ]
+}

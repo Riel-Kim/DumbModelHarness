@@ -1,0 +1,389 @@
+"""Small deterministic candidate planner for the first static development slice."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+from .contract import ContractError, validate_brief, validate_recipe
+
+
+DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "catalog" / "formulas.json"
+MAX_CATALOG_BYTES = 64 * 1024
+# Actual first-slice implementation allowlist, not the full research inventory.
+_VARIANTS = {
+    "hero": {
+        "axis_stack": {"text", "image"},
+        "split": {"text", "image", "facts"},
+    },
+    "adjacent": {
+        "ruled_ledger": {"text", "facts"},
+        "evidence_grid": {"text", "image", "facts"},
+        "split": {"text", "image", "facts"},
+    },
+}
+_PARAM_KEYS = {
+    ("hero", "axis_stack"): {"text_width", "stage_height", "content_align"},
+    ("hero", "split"): {"lead_weight", "gap_w", "media_aspect", "content_align"},
+    ("adjacent", "ruled_ledger"): {"label_weight", "row_pad_px"},
+    ("adjacent", "evidence_grid"): {"columns", "gap_px", "feature_weight"},
+    ("adjacent", "split"): {"lead_weight", "gap_w"},
+}
+_TREATMENTS = {
+    "subject_slot": {"hero", "adjacent"},
+    "editorial_type": {"hero", "adjacent"},
+    "quiet_seam": {"adjacent"},
+    "ink_outline": {"hero", "adjacent"},
+}
+
+
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ContractError("catalog duplicate key: " + key)
+        result[key] = value
+    return result
+
+
+def _finite(value: Any) -> bool:
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _plain_list(value: Any) -> bool:
+    return (
+        isinstance(value, list) and bool(value)
+        and all(isinstance(x, str) and 0 < len(x) <= 512 for x in value)
+        and len(set(value)) == len(value)
+    )
+
+
+def _keys(value: Any, names: set[str], context: str) -> None:
+    if not isinstance(value, dict) or set(value) != names:
+        raise ContractError("catalog invalid fields: " + context)
+
+
+def _params(params: Any, expected: set[str], where: str) -> None:
+    _keys(params, expected, where)
+    for key, spec in params.items():
+        if isinstance(spec, dict) and "values" in spec:
+            _keys(spec, {"values", "default"}, where + "." + key)
+            if not _plain_list(spec["values"]) or spec["default"] not in spec["values"]:
+                raise ContractError("catalog invalid enum: " + where + "." + key)
+        else:
+            _keys(spec, {"unit", "min", "max", "default"}, where + "." + key)
+            if (
+                spec["unit"] not in ("ratio", "viewport-height-ratio", "css-px", "count")
+                or not all(_finite(spec[x]) for x in ("min", "max", "default"))
+                or not spec["min"] <= spec["default"] <= spec["max"]
+                or (spec["unit"] in ("count", "css-px")
+                    and any(type(spec[x]) is not int for x in ("min", "max", "default")))
+            ):
+                raise ContractError("catalog invalid numeric prior: " + where + "." + key)
+
+
+def load_catalog(path: str | Path | None = None) -> dict:
+    """Read a bounded local data-only catalog; no plugins or executable loading."""
+    source = DEFAULT_CATALOG if path is None else Path(path)
+    try:
+        if not source.is_file():
+            raise ContractError("catalog is not a regular file")
+        with source.open("rb") as handle:
+            raw = handle.read(MAX_CATALOG_BYTES + 1)
+        if len(raw) > MAX_CATALOG_BYTES:
+            raise ContractError("catalog exceeds byte limit")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+    except ContractError:
+        raise
+    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+        raise ContractError("catalog could not be read as UTF-8 JSON") from exc
+    _keys(data, {"schema", "version", "qualification", "regions", "treatments", "deferred"}, "root")
+    if (
+        data["schema"] != "dmh.catalog.v1" or data["version"] != "0.1.0"
+        or data["qualification"] != "development_slice_unverified"
+    ):
+        raise ContractError("catalog unsupported schema/version/qualification")
+    _keys(data["regions"], {"hero", "adjacent"}, "regions")
+    for region, records in data["regions"].items():
+        if not isinstance(records, list) or len(records) > len(_VARIANTS[region]):
+            raise ContractError("catalog invalid region array: " + region)
+        seen = set()
+        for record in records:
+            _keys(record, {"layout", "variants", "evidence_ids", "observed", "params"}, region)
+            layout = record["layout"]
+            if (
+                not isinstance(layout, str) or layout in seen
+                or layout not in _VARIANTS[region]
+                or not _plain_list(record["variants"])
+                or not set(record["variants"]) <= _VARIANTS[region][layout]
+                or not _plain_list(record["evidence_ids"])
+                or not _plain_list(record["observed"])
+            ):
+                raise ContractError("catalog unsupported or duplicate layout/variant: " + region)
+            seen.add(layout)
+            _params(record["params"], _PARAM_KEYS[(region, layout)], region + "." + layout)
+    if not isinstance(data["treatments"], list) or len(data["treatments"]) > len(_TREATMENTS):
+        raise ContractError("catalog invalid treatment array")
+    seen = set()
+    for record in data["treatments"]:
+        _keys(record, {"id", "targets", "evidence_ids", "observed", "params"}, "treatment")
+        key = record["id"]
+        if (
+            not isinstance(key, str) or key in seen or key not in _TREATMENTS
+            or not _plain_list(record["targets"]) or not set(record["targets"]) <= _TREATMENTS[key]
+            or not _plain_list(record["evidence_ids"]) or not _plain_list(record["observed"])
+            or record["params"] != {}
+        ):
+            raise ContractError("catalog invalid treatment")
+        seen.add(key)
+    if not isinstance(data["deferred"], list) or len(data["deferred"]) > 32:
+        raise ContractError("catalog invalid deferred array")
+    seen = set()
+    for record in data["deferred"]:
+        _keys(record, {"family", "evidence_ids", "reason"}, "deferred")
+        family = record["family"]
+        if (
+            not isinstance(family, str) or not 0 < len(family) <= 64 or family in seen
+            or not _plain_list(record["evidence_ids"])
+            or not isinstance(record["reason"], str) or not 0 < len(record["reason"]) <= 512
+        ):
+            raise ContractError("catalog invalid deferred record")
+        seen.add(family)
+    return data
+
+
+def _pick_theme(brief: dict, hero_variant: str) -> dict:
+    # Semantic role colors, not a score or website/theme clone. Tone tokens only when explicit.
+    tone = brief["constraints"]["tone"].strip().casefold()
+    dark = tone in {"dark", "dark editorial", "moody", "dark material", "어두운", "어두운 톤"}
+    if dark:
+        palette = {
+            "canvas": "#182220", "surface": "#23302d", "ink": "#f5f0e6",
+            "muted": "#d2d7cf", "accent": "#d9e2a8", "accent_ink": "#182220",
+            "border": "#8a9b95",
+        }
+    else:
+        palette = {
+            "canvas": "#f4f0e7", "surface": "#fffdf8", "ink": "#202a25",
+            "muted": "#48544d", "accent": "#26583f", "accent_ink": "#ffffff",
+            "border": "#a7aea3",
+        }
+    return {
+        "palette": palette,
+        "font_pair": "system_sans" if hero_variant == "image" else "system_editorial",
+        "density": "calm",
+    }
+
+
+def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
+    """Filter and select at most five distinct ordinary-flow dev candidates.
+
+    All supplied action/evidence IDs are retained in their original order.
+    No model, network, asset generation or actual browser validation occurs here.
+    """
+    brief = validate_brief(brief)
+    catalog = load_catalog(catalog_path)
+    output = {
+        "schema": "dmh.plan.v1",
+        "catalog_version": catalog["version"],
+        "brief_id": brief["id"],
+        "qualification": catalog["qualification"],
+        "status": "ready",
+        "choices": [],
+        "reasons": [],
+    }
+    regions = {
+        region: {x["layout"]: x for x in records}
+        for region, records in catalog["regions"].items()
+    }
+    treatments = {x["id"]: set(x["targets"]) for x in catalog["treatments"]}
+    evidence = brief["evidence"]
+    permitted_assets = brief["assets"] if brief["constraints"]["allow_media"] else []
+    assets = [x for x in permitted_assets if x["alt"].strip()]
+    asset_by_id = {x["id"]: x for x in assets}
+    usable_refs = [x for x in evidence if x["asset_id"] in asset_by_id]
+    asset_refs = {x["asset_id"] for x in usable_refs}
+    # A separate hero asset is preferred; reusing one declared evidence item
+    # is a truthful introductory specimen, not a new distinct proof record.
+    hero_asset = next((x for x in assets if x["id"] not in asset_refs), assets[0] if assets else None)
+    all_images = bool(evidence) and len(usable_refs) == len(evidence) and len(asset_refs) == len(evidence)
+    labelled = bool(evidence) and all(x["label"].strip() for x in evidence)
+
+    def supports(region: str, layout: str, variant: str) -> bool:
+        return variant in regions[region].get(layout, {}).get("variants", ())
+
+    def add_reason(tag: str, detail: str) -> None:
+        output["reasons"].append({"tag": tag, "detail": detail})
+
+    # Empty evidence can support a meaningful text-only split when adjacent lead exists;
+    # otherwise do not invent a gallery, count or comparison to populate the slot.
+    if not evidence and not brief["copy"]["adjacent_lead"].strip():
+        output["status"] = "needs_input"
+        add_reason("MISSING_ADJACENT_CONTENT", "Supply evidence or actual adjacent explanation.")
+        return output
+
+    if len(assets) < len(permitted_assets):
+        add_reason("MISSING_MEDIA_ALT", "Assets without meaningful supplied alternative text are not selected.")
+    if not assets:
+        add_reason("TEXT_LED", "No permitted media is selected; use supplied copy and evidence only.")
+    elif 0 < len(usable_refs) < len(evidence):
+        add_reason("PARTIAL_EVIDENCE_MEDIA", "Some evidence has no permitted media; no image-only grid is invented.")
+    elif usable_refs and len(asset_refs) < len(usable_refs):
+        add_reason("REPEATED_MEDIA", "Repeated asset IDs are not treated as distinct image records.")
+    if not evidence:
+        add_reason("TEXT_ONLY_ADJACENT", "Use the supplied adjacent explanation without fabricating evidence.")
+
+    # Ordering is a transparent admission policy, not estimated visual quality.
+    heroes: list[tuple[str, str]] = []
+    adjacent: list[tuple[str, str]] = []
+
+    def add(where: str, target: list, layout: str, variant: str, condition: bool = True) -> None:
+        if condition and supports(where, layout, variant) and (layout, variant) not in target:
+            target.append((layout, variant))
+
+    if hero_asset is not None:
+        add("hero", heroes, "split", "image")
+        add("hero", heroes, "axis_stack", "image")
+    add("hero", heroes, "axis_stack", "text")
+    add("hero", heroes, "split", "facts", bool(evidence and evidence[0]["label"].strip()))
+    add("hero", heroes, "split", "text", bool(brief["copy"]["lead"].strip()))
+    if all_images:
+        add("adjacent", adjacent, "evidence_grid", "image", len(evidence) >= 2)
+        add("adjacent", adjacent, "split", "image", len(evidence) == 1)
+    if evidence:
+        add("adjacent", adjacent, "ruled_ledger", "facts" if labelled else "text")
+        # A custodian may intentionally remove the facts variant in a data-only catalog.
+        if not adjacent or not any(a[0] == "ruled_ledger" for a in adjacent):
+            add("adjacent", adjacent, "ruled_ledger", "text")
+        add("adjacent", adjacent, "evidence_grid", "text", len(evidence) >= 2)
+        add("adjacent", adjacent, "split", "facts" if labelled else "text", len(evidence) == 1)
+        if len(evidence) == 1 and not any(a[0] == "split" for a in adjacent):
+            add("adjacent", adjacent, "split", "text")
+    else:
+        add("adjacent", adjacent, "split", "text")
+
+    if not heroes or not adjacent:
+        output["status"] = "unsupported"
+        add_reason(
+            "NO_COMPATIBLE_LAYOUT",
+            "The selected development catalog has no compatible "
+            + ("hero" if not heroes else "adjacent") + " variant.",
+        )
+        return output
+
+    def region_knobs(region: str, layout: str) -> dict:
+        return {k: value["default"] for k, value in regions[region][layout]["params"].items()}
+
+    def valid_treatments(hero: tuple, adj: tuple) -> list[dict]:
+        chosen: list[dict] = []
+
+        def include(key: str, target: str) -> None:
+            if target in treatments.get(key, set()):
+                chosen.append({"id": key, "target": target, "knobs": {}})
+
+        if hero[1] == "image":
+            include("subject_slot", "hero")
+        else:
+            include("editorial_type", "hero")
+        if adj[1] == "image":
+            include("subject_slot", "adjacent")
+        else:
+            include("quiet_seam", "adjacent")
+        return chosen
+
+    # Small product (at most 5 × 5 in v1). Greedy diversity favors a different
+    # hero topology, then adjacent topology, then distinct evidence/media channel.
+    # No color-only or knob-only alternatives count as variety.
+    pool = [(h, a) for h in heroes for a in adjacent]
+    seen_hero, seen_adj, seen_shapes, seen_channels = set(), set(), set(), set()
+
+    def precedence(pair: tuple) -> tuple:
+        h, a = pair
+        return (heroes.index(h) + adjacent.index(a), heroes.index(h), adjacent.index(a), h, a)
+
+    def diversity(pair: tuple) -> tuple:
+        h, a = pair
+        return (
+            h[0] in seen_hero,
+            a[0] in seen_adj,
+            (h[0], a[0]) in seen_shapes,
+            (h[1], a[1]) in seen_channels,
+            *precedence(pair),
+        )
+
+    hero_reason = {
+        ("axis_stack", "text"): "Centered original headline with ordinary text reflow.",
+        ("axis_stack", "image"): "Centered headline with a separately bound original specimen.",
+        ("split", "image"): "Separate claim/action and declared supplied media zones.",
+        ("split", "text"): "Separate claim/action and supplied supporting text zones.",
+        ("split", "facts"): "Claim/action plus a labeled supplied fact excerpt.",
+    }
+    adjacent_reason = {
+        "ruled_ledger": "Ruled readable evidence roster.",
+        "evidence_grid": "Equal independent evidence records, normal-flow reflow.",
+        "split": "Paired reading zones for the supplied adjacent content.",
+    }
+    while pool and len(output["choices"]) < 5:
+        pair = min(pool, key=diversity)
+        h, a = pair
+        pool.remove(pair)
+        # Alternate variants that change only text/facts labeling within an
+        # already seen physical/channel combination are not distinct plans.
+        channel = ("image" if h[1] == "image" else "fact" if h[1] == "facts" else "text",
+                   "image" if a[1] == "image" else "text")
+        if any(
+            item["recipe"]["hero"]["layout"] == h[0]
+            and item["recipe"]["adjacent"]["layout"] == a[0]
+            and ("image" if item["recipe"]["hero"]["variant"] == "image"
+                 else "fact" if item["recipe"]["hero"]["variant"] == "facts" else "text",
+                 "image" if item["recipe"]["adjacent"]["variant"] == "image" else "text") == channel
+            for item in output["choices"]
+        ):
+            continue
+        hk = region_knobs("hero", h[0])
+        ak = region_knobs("adjacent", a[0])
+        if h[0] == "split" and h[1] == "image":
+            # Prefer an intrinsic aspect in the supported interval; this is
+            # not a guarantee of focal safety, which actual render must check.
+            spec = regions["hero"][h[0]]["params"]["media_aspect"]
+            hk["media_aspect"] = max(spec["min"], min(spec["max"], hero_asset["width"] / hero_asset["height"]))
+        if a[0] == "evidence_grid":
+            # No featured priority is supplied in v1's brief, so preserve equal weight.
+            ak["feature_weight"] = 1
+            if len(evidence) >= 3:
+                spec = regions["adjacent"][a[0]]["params"]["columns"]
+                ak["columns"] = min(spec["max"], max(spec["min"], 3))
+        recipe = validate_recipe({
+            "schema": "dmh.recipe.v1",
+            "brief_id": brief["id"],
+            "hero": {
+                "layout": h[0], "variant": h[1],
+                "media_id": hero_asset["id"] if h[1] == "image" else None,
+                "action_ids": [x["id"] for x in brief["actions"]],
+                "knobs": hk,
+            },
+            "adjacent": {
+                "layout": a[0], "variant": a[1],
+                "evidence_ids": [x["id"] for x in evidence], "knobs": ak,
+            },
+            "theme": _pick_theme(brief, h[1]),
+            "treatments": valid_treatments(h, a),
+        }, brief)
+        reason = hero_reason[h] + " " + adjacent_reason[a[0]]
+        if a[1] == "image":
+            reason += " Each item retains its distinct supplied media."
+        elif usable_refs:
+            reason += " Adjacent text-only variation omits optional media."
+        output["choices"].append({
+            "id": "p" + str(len(output["choices"]) + 1),
+            "reason": reason,
+            "recipe": recipe,
+        })
+        seen_hero.add(h[0])
+        seen_adj.add(a[0])
+        seen_shapes.add((h[0], a[0]))
+        seen_channels.add((h[1], a[1]))
+    if len(output["choices"]) < 3:
+        add_reason("LIMITED_DISTINCT_CHOICES", "Only materially different compatible choices are returned.")
+    return output
