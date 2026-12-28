@@ -88,6 +88,43 @@
             "default": "start"
           }
         }
+      },
+      {
+        "layout": "intro_panorama",
+        "variants": [
+          "image"
+        ],
+        "evidence_ids": [
+          "L5-D",
+          "F17A",
+          "L2-10"
+        ],
+        "observed": [
+          "Study23: intro/decision band title x54/y90/w658/h116, broad media x54/y290/w1240/h572 (aspect 2.17).",
+          "Study17: heading before framed media x67/y259/w1214/h639; aperture treatment is not part of this static variant.",
+          "Study10: separate top claim and explanation/action, lower visual plane; shared backdrop and special seam remain deferred."
+        ],
+        "params": {
+          "intro_mode": {
+            "values": [
+              "center",
+              "split_decision"
+            ],
+            "default": "split_decision"
+          },
+          "wrap_width": {
+            "unit": "ratio",
+            "min": 0.84,
+            "max": 0.94,
+            "default": 0.9
+          },
+          "intro_gap_px": {
+            "unit": "css-px",
+            "min": 24,
+            "max": 64,
+            "default": 36
+          }
+        }
       }
     ],
     "adjacent": [
@@ -265,7 +302,7 @@
         "L2-10",
         "L5-D"
       ],
-      "reason": "Cross-region wide media/intro contract not implemented."
+      "reason": "Basic intro_panorama structure is a development variant; source shared backdrop, aperture and specialized transition behavior remain unimplemented."
     },
     {
       "family": "reading_rail",

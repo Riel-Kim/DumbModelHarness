@@ -397,6 +397,160 @@ class RecipeContractTests(unittest.TestCase):
             validate_recipe(r,b)
 
 
+class IntroPanoramaContractTests(unittest.TestCase):
+    @staticmethod
+    def _inputs(width=1800, height=900):
+        b, r = brief_fixture(), recipe_fixture()
+        b["assets"][0].update(width=width, height=height)
+        r["hero"].update(layout="intro_panorama", variant="image", media_id="paper-one")
+        return b, r
+
+    def test_panorama_defaults_explicit_equivalence_and_no_mutation(self):
+        b, r = self._inputs()
+        defaults = {"intro_mode": "split_decision", "wrap_width": 0.90, "intro_gap_px": 36}
+        original_b, original_r = copy.deepcopy(b), copy.deepcopy(r)
+        result = validate_recipe(r, b)
+        self.assertEqual(result["hero"], {
+            "layout": "intro_panorama", "variant": "image", "media_id": "paper-one",
+            "action_ids": ["explore", "home"], "knobs": defaults,
+        })
+        self.assertEqual(b, original_b)
+        self.assertEqual(r, original_r)
+        r["hero"]["knobs"] = defaults.copy()
+        self.assertEqual(validate_recipe(r, b), result)
+        self.assertEqual(validate_recipe(result, b), result)
+        result["hero"]["knobs"]["wrap_width"] = 0.87
+        self.assertEqual(r["hero"]["knobs"], defaults)
+
+    def test_panorama_both_modes_and_nonempty_split_lead(self):
+        for mode in ("center", "split_decision"):
+            with self.subTest(mode=mode):
+                b, r = self._inputs()
+                r["hero"]["knobs"] = {"intro_mode": mode, "wrap_width": 0.87, "intro_gap_px": 32}
+                self.assertEqual(validate_recipe(r, b)["hero"]["knobs"], r["hero"]["knobs"])
+                self.assertEqual(validate_brief(b)["copy"], b["copy"])
+        for lead in ("", " \n\t "):
+            b, r = self._inputs()
+            b["copy"]["lead"] = lead
+            with self.subTest(lead=repr(lead), mode="default_split_decision"):
+                with self.assertRaisesRegex(ContractError, "recipe.hero.knobs.intro_mode"):
+                    validate_recipe(r, b)
+            r["hero"]["knobs"] = {"intro_mode": "center"}
+            b["actions"] = []
+            r["hero"]["action_ids"] = []
+            out = validate_recipe(r, b)
+            self.assertEqual(out["hero"]["action_ids"], [])
+            self.assertEqual(out["hero"]["knobs"]["intro_mode"], "center")
+
+    def test_panorama_exact_declared_aspect_envelope_inclusive(self):
+        for width, height in ((1650, 1000), (2800, 1000), (33, 20), (14, 5), (1800, 900)):
+            with self.subTest(width=width, height=height):
+                b, r = self._inputs(width, height)
+                self.assertEqual(validate_recipe(r, b)["hero"]["media_id"], "paper-one")
+        for width, height in ((1649, 1000), (2801, 1000), (1000, 1000), (600, 900)):
+            with self.subTest(width=width, height=height):
+                b, r = self._inputs(width, height)
+                with self.assertRaisesRegex(ContractError, "recipe.hero.media_id"):
+                    validate_recipe(r, b)
+        # The narrow envelope belongs to this hero, not the whole asset
+        # inventory or the pre-existing flexible split and axis geometries.
+        b, r = self._inputs(1200, 900)
+        for layout in ("axis_stack", "split"):
+            with self.subTest(layout=layout):
+                r["hero"]["layout"] = layout
+                self.assertEqual(validate_recipe(r, b)["hero"]["media_id"], "paper-one")
+
+    def test_panorama_requires_real_declaration_and_meaningful_alt(self):
+        for variant in ("text", "facts"):
+            b, r = self._inputs()
+            r["hero"].update(variant=variant, media_id=None)
+            with self.subTest(variant=variant):
+                with self.assertRaisesRegex(ContractError, "recipe.hero.variant"):
+                    validate_recipe(r, b)
+        for bad in (None, "unknown"):
+            b, r = self._inputs()
+            r["hero"]["media_id"] = bad
+            with self.subTest(media_id=bad):
+                with self.assertRaisesRegex(ContractError, "recipe.hero.media_id"):
+                    validate_recipe(r, b)
+        for alt in ("", " \t "):
+            b, r = self._inputs()
+            b["assets"][0]["alt"] = alt
+            with self.subTest(alt=repr(alt)):
+                with self.assertRaisesRegex(ContractError, "recipe.hero.media_id"):
+                    validate_recipe(r, b)
+        b, r = self._inputs()
+        b["constraints"]["allow_media"] = False
+        with self.assertRaisesRegex(ContractError, "recipe.hero.variant"):
+            validate_recipe(r, b)
+
+    def test_panorama_keeps_existing_raster_and_dimension_contract(self):
+        for path in ("assets/a.png", "assets/a.jpg", "assets/a.JPEG", "assets/a.webp"):
+            b, r = self._inputs()
+            b["assets"][0]["path"] = path
+            with self.subTest(path=path):
+                self.assertEqual(validate_recipe(r, b)["hero"]["media_id"], "paper-one")
+                self.assertEqual(validate_brief(b)["assets"][0]["path"], path)
+        for path in ("assets/a.svg", "assets/../a.webp", "https://example.invalid/a.png"):
+            b, r = self._inputs()
+            b["assets"][0]["path"] = path
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ContractError, "brief.assets"):
+                    validate_recipe(r, b)
+        for key, bad in (("width", True), ("height", 0), ("width", 16385), ("height", 1.5)):
+            b, r = self._inputs()
+            b["assets"][0][key] = bad
+            with self.subTest(key=key, bad=bad):
+                with self.assertRaisesRegex(ContractError, "brief.assets"):
+                    validate_recipe(r, b)
+
+    def test_panorama_knob_types_bounds_and_no_unused_controls(self):
+        for width, gap in ((0.84, 24), (0.94, 64)):
+            b, r = self._inputs()
+            r["hero"]["knobs"] = {"intro_mode": "center", "wrap_width": width, "intro_gap_px": gap}
+            self.assertEqual(validate_recipe(r, b)["hero"]["knobs"], r["hero"]["knobs"])
+        for knobs in (
+            {"intro_mode": "start"}, {"intro_mode": True},
+            {"wrap_width": True}, {"wrap_width": float("inf")},
+            {"wrap_width": float("nan")}, {"wrap_width": "90%"},
+            {"wrap_width": 0.839}, {"wrap_width": 0.941},
+            {"intro_gap_px": 23}, {"intro_gap_px": 65},
+            {"intro_gap_px": 36.0}, {"intro_gap_px": True},
+            {"intro_gap_px": "36"}, {"title_weight": 0.56}, {"media_aspect": 2.0},
+        ):
+            with self.subTest(knobs=knobs):
+                b, r = self._inputs()
+                r["hero"]["knobs"] = knobs
+                with self.assertRaisesRegex(ContractError, "recipe.hero.knobs"):
+                    validate_recipe(r, b)
+
+    def test_panorama_same_action_evidence_scope_and_treatment_rules(self):
+        b, r = self._inputs()
+        r["treatments"] += [{"id": "subject_slot", "target": "hero", "knobs": {}}]
+        self.assertEqual(validate_recipe(r, b)["treatments"], r["treatments"])
+        for treatment in ("ink_outline", "quiet_seam"):
+            with self.subTest(treatment=treatment):
+                b, r = self._inputs()
+                r["treatments"] = [{"id": treatment, "target": "hero", "knobs": {}}]
+                with self.assertRaisesRegex(ContractError, "recipe.treatments"):
+                    validate_recipe(r, b)
+        for region, field, ids in (
+            ("hero", "action_ids", ["home", "explore"]),
+            ("hero", "action_ids", ["explore"]),
+            ("adjacent", "evidence_ids", ["surface", "fiber"]),
+            ("adjacent", "evidence_ids", ["fiber"]),
+        ):
+            b, r = self._inputs()
+            r[region][field] = ids
+            with self.subTest(region=region, field=field, ids=ids):
+                with self.assertRaisesRegex(ContractError, "must preserve all supplied IDs"):
+                    validate_recipe(r, b)
+        b, r = self._inputs()
+        b["constraints"]["preserve_marker_scope"] = False
+        with self.assertRaisesRegex(ContractError, "brief.constraints.preserve_marker_scope"):
+            validate_recipe(r, b)
+
+
 class LoaderTests(unittest.TestCase):
     def test_load_utf8_roundtrip_and_recipe_defaults(self):
         b, r = brief_fixture(), recipe_fixture()

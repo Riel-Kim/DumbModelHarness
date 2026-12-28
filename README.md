@@ -2,7 +2,7 @@
 
 A design-formula harness for smaller coding models. The aim is to help a limited model produce original, well-composed landing pages through measured design relationships, compatible choices and rendered feedback, rather than a longer style prompt.
 
-**Status: first executable research prototype.** The current slice selects compatible layouts, compiles a typed recipe into fresh static HTML/CSS, and checks the resulting artifact. It is not yet a validated Luna Low improvement or a full frontend agent. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177) and [the roadmap](ROADMAP.md).
+**Status: first executable research prototype.** The current slice freezes compatible choices, resolves a bounded recipe, compiles fresh static HTML/CSS, and checks or stages the result without overwriting original source. It is not yet a validated Luna Low improvement or a full frontend agent. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177) and [the roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -22,20 +22,23 @@ An optional browser adapter can be used via `--browser auto` if Playwright and i
 ## How it works
 
 - **Brief:** approved copy, actual local actions, evidence records and authorized raster assets.
-- **Plan:** several compatible, distinct layout/role choices. Selection is deterministic and does not claim to score beauty.
-- **Recipe:** region layout and variant, a few bounded geometry knobs, semantic palette, typography pairing and compatible treatments.
+- **Plan / freeze:** several compatible, distinct layout/role choices. A controller freezes eligible choices and exposes only the actor packet. Selection is deterministic and does not claim to score beauty.
+- **Resolve:** a model selects an offered ID and can supply eligible bounded overrides. The controller validates the brief-bound response against its original frame; no automatic fallback. A recipe contains the region variants, geometry knobs, palette, typography and treatments.
 - **Compile:** fresh semantic HTML/CSS, scoped styles, responsive flow and local links. No model-authored JavaScript or downloaded page code.
-- **Check:** independent static content/asset/action checks and an optional real browser observation; explicit failure or unobserved status.
+- **Check / evaluate:** canonical output checks and an independent shared task-semantic static evaluator for direct and harness artifacts. The optional browser adapter reports actual observation or explicit unobserved status.
+- **Stage region:** create a separate replacement candidate for two authorized markers in an exact source byte string. The original source and other files are not applied or copied.
 
-The current compiler implements centered and asymmetric split heroes, with ruled ledger, evidence grid and split adjacent layouts; it uses locale-aware system font stacks. [Font research](research/fonts.json) records free web-typeface candidates, not installed font availability. The evidence catalog tracks additional mechanisms without activating them as untested layouts.
+The current compiler implements centered, asymmetric split and wide-raster intro-panorama heroes, with ruled ledger, evidence grid and split adjacent layouts; it uses locale-aware system font stacks. [Font research](research/fonts.json) records free web-typeface candidates, not installed font availability. The evidence catalog tracks additional mechanisms without activating them as untested layouts.
 
-This is deliberately a fresh-output prototype. It does not yet replace an existing application's source or validate marker-bounded integration. A fragment compiler is available for the caller's controlled integration. Model selection/correction and a common direct-versus-harness run are subsequent steps.
+For a controller-driven choice or a marker-bounded static source candidate, see [the local workflow](docs/workflow.md). This is not an in-place editor, arbitrary application merger, model API, or autonomous repair loop. The controller owns the trusted frame and explicit scope; the caller must review and apply any candidate separately.
 
 ## Evidence, not claims
 
 We screened 209 candidate entries; 188 received appearance ratings, including partial evidence. Thirty original study pages passed bounded independent AI visual review of selected desktop hero/adjacent states and our own narrow CSS-viewport paths. We recorded 61 raw technique candidates, decomposed into reusable geometry, treatment and behavior families. These counts do not mean 61 implemented or qualified formulas.
 
-For this prototype, 82 local tests passed, including simulated or unavailable-browser cases. A development matrix of 448 inputs produced 1,656 contract-admitted recipes which compiled deterministically and passed static checks. Two new original development pages and a long Korean text stress case were visually inspected in a managed desktop/narrow preview; the native automated browser adapter was unobserved. These are engineering and bounded design-study observations, not human ratings, device/accessibility certification, or evidence that a model produces better designs.
+For the first prototype, 82 local tests passed, including simulated or unavailable-browser cases. A development matrix of 448 inputs produced 1,656 contract-admitted recipes which compiled deterministically and passed static checks. Two new original development pages and a long Korean text stress case were visually inspected in a managed desktop/narrow preview; the native automated browser adapter was unobserved. These are engineering and bounded design-study observations, not human ratings, device/accessibility certification, or evidence that a model produces better designs.
+
+The expanded slice has 146 local host tests. Separate managed previews observed two new original wide-media pages and one synthetic marker-bounded integration, but did not qualify native browser launch or arbitrary project integration. Two exploratory same nominal Luna Low task pairs had first-attempt shared static acceptance for the harness and direct output initially required semantic review with zero hard errors, then one factual correction each; all four final artifacts passed that static gate. Direct output on one task was visually more expressive in nonblind exploratory AI review; on the other it cropped much more of the supplied media. Human preference and held-out improvement remain unestablished. These development comparisons are not a benchmark or a token-savings claim.
 
 Reference materials, recreated study pages, and generated development images are not distributed. Public references are for observation and analysis; elements and third-party licenses retain their own rights. The MIT license covers this project's authored material.
 

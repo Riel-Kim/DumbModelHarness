@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from html.parser import HTMLParser
 import unittest
 
@@ -351,6 +352,209 @@ class CompilerTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             compile_page(bad_brief, recipe)
 
+
+
+class PanoramaCompilerTests(unittest.TestCase):
+    """Additive G3 static contract and preserved M1 canonical bytes."""
+
+    @staticmethod
+    def _panorama_brief(locale="en"):
+        brief = _brief(media=True, locale=locale)
+        brief["assets"][0]["width"] = 1838
+        brief["assets"][0]["height"] = 856
+        if locale == "ko":
+            brief["subject"] = "바람결 기록"
+            brief["copy"]["headline"] = "파도가 남긴 무늬를 따라"
+            brief["copy"]["lead"] = "물결과 갈대에서 출발한 독립적인 그림 연구입니다."
+            brief["actions"][0]["label"] = "기록 살펴보기"
+        return brief
+
+    @staticmethod
+    def _panorama_recipe(brief):
+        return _recipe(brief, hero_layout="intro_panorama", hero_variant="image",
+                       adjacent_layout="split", adjacent_variant="image")
+
+    def test_panorama_split_real_intro_before_full_image_and_exact_roles(self):
+        brief = self._panorama_brief()
+        recipe = self._panorama_recipe(brief)
+        before = copy.deepcopy((brief, recipe))
+        html = compile_page(brief, recipe)
+        self.assertEqual((brief, recipe), before)
+        self.assertEqual(html, compile_page(brief, recipe))
+        self.assertIn("dmh-hero-intro-panorama dmh-variant-image dmh-panorama-split-decision", html)
+        self.assertIn("--dmh-panorama-wrap:90%;", html)
+        self.assertIn("--dmh-panorama-gap:36px;", html)
+        self.assertLess(html.index('data-role="headline"'), html.index('data-role="lead"'))
+        self.assertLess(html.index('data-role="lead"'), html.index('data-role="action"'))
+        self.assertLess(html.index('data-role="action"'), html.index('data-role="hero-media"'))
+        self.assertLess(html.index('data-role="hero-media"'), html.index('data-role="adjacent"'))
+        tags = _Markup(html)
+        self.assertEqual(len(tags.role("intro-band")), 1)
+        self.assertEqual(len(tags.role("headline")), 1)
+        self.assertEqual(len(tags.role("lead")), 1)
+        self.assertEqual(len(tags.role("hero-media")), 1)
+        self.assertEqual(len(tags.role("action")), 2)
+        self.assertEqual([a["data-action-id"] for _, a in tags.role("action")],
+                         [a["id"] for a in brief["actions"]])
+        self.assertEqual([a["href"] for _, a in tags.role("action")],
+                         [a["href"] for a in brief["actions"]])
+        self.assertEqual([a["data-evidence-id"] for _, a in tags.role("evidence")],
+                         [e["id"] for e in brief["evidence"]])
+        imgs = [a for _, a in tags.role("image")]
+        self.assertEqual([a["data-asset-id"] for a in imgs],
+                         ["cover", "piece-1", "piece-2", "piece-3"])
+        cover = imgs[0]
+        self.assertEqual(cover["width"], "1838")
+        self.assertEqual(cover["height"], "856")
+        self.assertEqual(cover["src"], brief["assets"][0]["path"])
+        self.assertEqual(cover["alt"], brief["assets"][0]["alt"])
+        self.assertIn("object-fit:contain;", html)
+        self.assertEqual(len(tags.named("h1")), 1)
+        self.assertEqual(len(tags.named("h2")), 1)
+        self.assertEqual(tags.named("script"), [])
+        self.assertNotIn("https://", html)
+
+    def test_panorama_default_knobs_equal_explicit(self):
+        brief = self._panorama_brief()
+        recipe = self._panorama_recipe(brief)
+        explicit = copy.deepcopy(recipe)
+        explicit["hero"]["knobs"] = {
+            "intro_mode": "split_decision", "wrap_width": .90, "intro_gap_px": 36,
+        }
+        self.assertEqual(compile_page(brief, recipe), compile_page(brief, explicit))
+
+    def test_panorama_center_own_knobs_korean_and_no_decision_duplicate(self):
+        brief = self._panorama_brief("ko")
+        recipe = self._panorama_recipe(brief)
+        recipe["hero"]["knobs"] = {
+            "intro_mode": "center", "wrap_width": .87, "intro_gap_px": 32,
+        }
+        recipe["treatments"] = [
+            {"id": "editorial_type", "target": "hero", "knobs": {}},
+            {"id": "subject_slot", "target": "hero", "knobs": {}},
+        ]
+        recipe["adjacent"]["layout"] = "evidence_grid"
+        recipe["adjacent"]["knobs"] = {"columns": 2, "gap_px": 20, "feature_weight": 1}
+        html = compile_page(brief, recipe)
+        self.assertIn('data-dmh-root lang="ko"', html)
+        self.assertIn("파도가 남긴 무늬를 따라", html)
+        self.assertIn("기록 살펴보기", html)
+        self.assertIn("dmh-panorama-center dmh-t-editorial-type dmh-t-subject-slot", html)
+        self.assertNotIn('<div class="dmh-panorama-decision">', html)
+        self.assertIn("--dmh-panorama-wrap:87%;", html)
+        self.assertIn("--dmh-panorama-gap:32px;", html)
+        self.assertIn("word-break:keep-all;", html)
+        self.assertEqual(html.count('data-role="lead"'), 1)
+        self.assertEqual(len(_Markup(html).role("evidence")), 3)
+        self.assertEqual(len(_Markup(html).role("image")), 4)
+        # Same factual copy and asset roles, distinct intro geometry.
+        split = copy.deepcopy(recipe)
+        split["hero"]["knobs"]["intro_mode"] = "split_decision"
+        split_html = compile_page(brief, split)
+        self.assertIn('<div class="dmh-panorama-decision">', split_html)
+        self.assertNotEqual(html, split_html)
+
+    def test_center_without_optional_lead_does_not_make_empty_decision(self):
+        brief = self._panorama_brief()
+        brief["copy"]["lead"] = "   "
+        recipe = self._panorama_recipe(brief)
+        recipe["hero"]["knobs"] = {"intro_mode": "center"}
+        html = compile_page(brief, recipe)
+        self.assertEqual(_Markup(html).role("lead"), [])
+        self.assertEqual(len(_Markup(html).role("action")), len(brief["actions"]))
+        self.assertNotIn('<div class="dmh-panorama-decision">', html)
+
+    def test_panorama_wide_aspect_bounds(self):
+        for width, height in ((1650, 1000), (2800, 1000)):
+            with self.subTest(width=width):
+                brief = self._panorama_brief()
+                brief["assets"][0].update(width=width, height=height)
+                html = compile_page(brief, self._panorama_recipe(brief))
+                img = _Markup(html).role("image")[0][1]
+                self.assertEqual(img["width"], str(width))
+                self.assertEqual(img["height"], str(height))
+        for width, height in ((1649, 1000), (2801, 1000), (1000, 1000)):
+            with self.subTest(width=width):
+                brief = self._panorama_brief()
+                brief["assets"][0].update(width=width, height=height)
+                with self.assertRaises(ContractError):
+                    compile_page(brief, self._panorama_recipe(brief))
+
+    def test_panorama_refuses_incompatible_variant_asset_and_intro(self):
+        for variant in ("text", "facts"):
+            with self.subTest(variant=variant):
+                brief = self._panorama_brief()
+                recipe = self._panorama_recipe(brief)
+                recipe["hero"]["variant"] = variant
+                recipe["hero"]["media_id"] = None
+                with self.assertRaises(ContractError):
+                    compile_page(brief, recipe)
+        brief = self._panorama_brief()
+        recipe = self._panorama_recipe(brief)
+        recipe["hero"]["media_id"] = "not-a-declared-asset"
+        with self.assertRaises(ContractError):
+            compile_page(brief, recipe)
+        brief = self._panorama_brief()
+        brief["constraints"]["allow_media"] = False
+        with self.assertRaises(ContractError):
+            compile_page(brief, self._panorama_recipe(brief))
+        brief = self._panorama_brief()
+        brief["assets"][0]["alt"] = " \t "
+        with self.assertRaises(ContractError):
+            compile_page(brief, self._panorama_recipe(brief))
+        brief = self._panorama_brief()
+        brief["copy"]["lead"] = "  \t  "
+        with self.assertRaises(ContractError):
+            compile_page(brief, self._panorama_recipe(brief))
+
+    def test_panorama_refuses_unsupported_or_out_of_range_knobs(self):
+        for knobs in (
+            {"intro_mode": "sideways"},
+            {"wrap_width": .83}, {"wrap_width": .95},
+            {"wrap_width": float("inf")}, {"wrap_width": True},
+            {"intro_gap_px": 23}, {"intro_gap_px": 65}, {"intro_gap_px": 36.5},
+            {"title_weight": .56}, {"media_aspect": 2.1},
+        ):
+            with self.subTest(knobs=knobs):
+                brief = self._panorama_brief()
+                recipe = self._panorama_recipe(brief)
+                recipe["hero"]["knobs"] = knobs
+                with self.assertRaises(ContractError):
+                    compile_page(brief, recipe)
+        for treatment in ("ink_outline", "quiet_seam"):
+            with self.subTest(treatment=treatment):
+                brief = self._panorama_brief()
+                recipe = self._panorama_recipe(brief)
+                recipe["treatments"] = [{"id": treatment, "target": "hero", "knobs": {}}]
+                with self.assertRaises(ContractError):
+                    compile_page(brief, recipe)
+
+    def test_m1_canonical_html_bytes_not_changed_by_additive_stylesheet(self):
+        # Exact results from prior compiler R2 with these same fixtures.
+        # Keep G3-only CSS conditional so existing canonical output custody
+        # and existing page check regeneration do not silently change.
+        text_brief = _brief()
+        text_recipe = _recipe(text_brief)
+        media_brief = _brief(media=True)
+        media_recipe = _recipe(media_brief, hero_layout="split", hero_variant="image",
+                               adjacent_layout="evidence_grid", adjacent_variant="image")
+        media_recipe["hero"]["knobs"] = {
+            "lead_weight": .44, "gap_w": .06, "media_aspect": 1.7,
+            "content_align": "center",
+        }
+        media_recipe["adjacent"]["knobs"] = {
+            "columns": 2, "gap_px": 24, "feature_weight": 1.6,
+        }
+        for brief, recipe, digest in (
+            (text_brief, text_recipe,
+             "7eba125aee9e0afd18d4351fe09d55ab367a70322c4cc6053594e90f3530dd7d"),
+            (media_brief, media_recipe,
+             "b4d8b141c6c65f51b5630f246208bddb660d8fea4b51533915ec9858af5ed93b"),
+        ):
+            html = compile_page(brief, recipe)
+            self.assertNotIn("dmh-panorama-intro", html)
+            self.assertNotIn("--dmh-panorama-wrap", html)
+            self.assertEqual(hashlib.sha256(html.encode("utf-8")).hexdigest(), digest)
 
 if __name__ == "__main__":
     unittest.main()

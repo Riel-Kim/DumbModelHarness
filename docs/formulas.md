@@ -10,7 +10,7 @@ Adjacent families: statement/continuity bridge; weighted or equal evidence grid;
 
 These are region contracts, not necessarily separate renderer implementations. A split layout, for example, can host claim and asset in the hero or a paired evidence role in the adjacent region. A finite local strip can be shared across supported regions when its state and reading order are qualified. Layout families are composed with independent treatments where useful, not a theme per reference website.
 
-First slice supports `axis_stack` and `split` hero plus `ruled_ledger`, `evidence_grid` and `split` adjacent. Real role availability determines the layout variant; an optional image need not be used in an intentionally text-led recipe. The catalog records advanced mechanisms as deferred evidence, not options that the current compiler promises to render.
+Current slice supports `axis_stack`, `split` and image-only `intro_panorama` hero plus `ruled_ledger`, `evidence_grid` and `split` adjacent. Real role availability determines the layout variant; an optional image need not be used in an intentionally text-led recipe. The panorama requires actual authorized wide media (natural aspect 1.65–2.8); it places a bounded lead band above the image and preserves natural framing. The catalog records advanced mechanisms as deferred evidence, not options that the current compiler promises to render.
 
 ## Knobs and guards
 

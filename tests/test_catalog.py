@@ -173,6 +173,64 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             plan(b)
 
+    def test_panorama_distinct_wide_asset_and_single_candidate(self):
+        b = media_brief()
+        # Ordinary split remains anchored on the first separate, nonwide hero.
+        # The panorama must use its own eligible wide asset, preferring a
+        # separate asset over another wide detail already in the evidence.
+        b["assets"].extend([
+            {"id": "wide-detail", "path": "assets/wide-detail.webp", "alt": "Wide material study",
+             "license": "Original supplied", "width": 1700, "height": 1000,
+             "focal_x": 0.5, "focal_y": 0.5},
+            {"id": "wide-hero", "path": "assets/wide-hero.webp", "alt": "Panoramic material study",
+             "license": "Original supplied", "width": 2100, "height": 1000,
+             "focal_x": 0.5, "focal_y": 0.5},
+        ])
+        b["evidence"][0]["asset_id"] = "wide-detail"
+        original = deepcopy(b)
+        result = plan(b)
+        self.assert_preserved(b, result)
+        self.assertEqual(b, original)
+        self.assertEqual(result["choices"][0]["recipe"]["hero"]["layout"], "split")
+        self.assertEqual(result["choices"][0]["recipe"]["hero"]["media_id"], "whole")
+        panorama = [c["recipe"] for c in result["choices"] if c["recipe"]["hero"]["layout"] == "intro_panorama"]
+        self.assertEqual(len(panorama), 1)
+        self.assertEqual(panorama[0]["hero"]["media_id"], "wide-hero")
+        self.assertEqual(panorama[0]["hero"]["variant"], "image")
+        self.assertEqual(panorama[0]["hero"]["knobs"],
+                         {"intro_mode": "split_decision", "wrap_width": 0.9, "intro_gap_px": 36})
+
+    def test_panorama_aspect_boundaries_no_distortion_or_unauthorized_media(self):
+        for width, enabled, alt, media_allowed in (
+            (165, True, "Original panorama", True),
+            (280, True, "Original panorama", True),
+            (164, False, "Original panorama", True),
+            (281, False, "Original panorama", True),
+            (200, False, " ", True),
+            (200, False, "Original panorama", False),
+        ):
+            with self.subTest(width=width, alt=alt, allowed=media_allowed):
+                b = media_brief()
+                b["assets"][0]["width"], b["assets"][0]["height"] = width, 100
+                b["assets"][0]["alt"] = alt
+                b["constraints"]["allow_media"] = media_allowed
+                r = plan(b)
+                self.assert_preserved(b, r)
+                panoramas = [c for c in r["choices"] if c["recipe"]["hero"]["layout"] == "intro_panorama"]
+                self.assertEqual(len(panoramas), int(enabled))
+        # The original paperfold-like 1.5:1 image and square details aren't panoramas.
+        self.assertFalse(any(c["recipe"]["hero"]["layout"] == "intro_panorama" for c in plan(media_brief())["choices"]))
+
+    def test_panorama_empty_lead_uses_center_and_no_extra_copy(self):
+        b = media_brief()
+        b["assets"][0]["width"], b["assets"][0]["height"] = 2000, 1000
+        b["copy"]["lead"] = " "
+        result = plan(b)
+        self.assert_preserved(b, result)
+        panorama = [c["recipe"] for c in result["choices"] if c["recipe"]["hero"]["layout"] == "intro_panorama"]
+        self.assertEqual(len(panorama), 1)
+        self.assertEqual(panorama[0]["hero"]["knobs"]["intro_mode"], "center")
+
     def test_custom_catalog_can_disable_variants_without_padding(self):
         c = load_catalog()
         c["regions"]["hero"] = [c["regions"]["hero"][0]]
