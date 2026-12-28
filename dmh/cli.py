@@ -1,0 +1,522 @@
+"""Local static formula CLI. No project execution, external media or overwrite."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from html.parser import HTMLParser
+import json
+import os
+from pathlib import Path, PurePosixPath
+import stat
+import struct
+import tempfile
+
+from .catalog import plan
+from .checks import static_check
+from .compiler import compile_page
+from .contract import ContractError, MAX_JSON_BYTES, MAX_PIXELS, load_brief, load_recipe
+
+MAX_JSON = MAX_JSON_BYTES
+MAX_PAGE = 1024 * 1024
+MAX_ASSET = 8 * 1024 * 1024
+MAX_ASSETS = 24 * 1024 * 1024
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _json_bytes(value: dict) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True,
+                       indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _stamp(st: os.stat_result) -> tuple:
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns)
+
+
+def _ident(st: os.stat_result) -> tuple:
+    return (st.st_dev, st.st_ino, stat.S_IFMT(st.st_mode))
+
+
+def _exists(path: Path) -> bool:
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _local_path(raw: str | Path) -> Path:
+    raw_text = str(raw)
+    if not raw_text or any(ord(ch) < 32 for ch in raw_text):
+        raise ContractError("empty or invalid local path")
+    p = Path(raw)
+    if ".." in p.parts:
+        raise ContractError("parent traversal is not an allowed local path")
+    return p.absolute()
+
+
+def _read_regular(path: Path, maximum: int) -> bytes:
+    """Read bounded, ordinary local file; never follow final symlink."""
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_size > maximum:
+        raise ContractError(f"not an allowed regular file or exceeds byte cap: {path.name}")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as f:
+        opened = os.fstat(f.fileno())
+        if not stat.S_ISREG(opened.st_mode) or _stamp(opened) != _stamp(before):
+            raise ContractError("source file changed while opening")
+        data = f.read(maximum + 1)
+        if len(data) > maximum or len(data) != before.st_size:
+            raise ContractError("source exceeded byte cap or changed while reading")
+        if _stamp(os.fstat(f.fileno())) != _stamp(before):
+            raise ContractError("source file changed while reading")
+    if _stamp(path.lstat()) != _stamp(before):
+        raise ContractError("source file changed during read")
+    return data
+
+
+def _pack_root(raw: str | Path) -> Path:
+    p = _local_path(raw)
+    if p.is_symlink() or not p.is_dir():
+        raise ContractError("asset pack must be a real local directory")
+    return p.resolve(strict=True)
+
+
+def _asset_path(root: Path, rel: str) -> Path:
+    p = PurePosixPath(rel)
+    if (p.is_absolute() or len(p.parts) < 2 or p.parts[0] != "assets"
+            or str(p) != rel or "\\" in rel or ":" in rel
+            or "%" in rel or any(x in {".", ".."} or x.startswith(".") for x in p.parts)):
+        raise ContractError("asset path must be canonical and under assets/")
+    dest = root
+    for part in p.parts:
+        dest = dest / part
+        if dest.is_symlink():
+            raise ContractError("symlink in asset path is not allowed")
+        dest.lstat()
+    if not dest.resolve(strict=True).is_relative_to(root):
+        raise ContractError("asset escapes pack root")
+    return dest
+
+
+def _raster_size(data: bytes, suffix: str) -> tuple[int, int]:
+    """Conservative still-container/header check, not image decode certification."""
+    def invalid():
+        raise ContractError("unsupported, animated, or malformed raster asset")
+
+    if suffix == ".png":
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 45:
+            invalid()
+        pos, size, seen_data = 8, None, False
+        while pos + 12 <= len(data):
+            count = struct.unpack_from(">I", data, pos)[0]
+            kind = data[pos + 4:pos + 8]
+            end = pos + 12 + count
+            if end > len(data):
+                invalid()
+            if pos == 8:
+                if kind != b"IHDR" or count != 13:
+                    invalid()
+                size = struct.unpack_from(">II", data, pos + 8)
+            elif kind == b"IHDR":
+                invalid()
+            if kind in {b"acTL", b"fcTL", b"fdAT"}:
+                invalid()
+            if kind == b"IDAT":
+                seen_data = True
+            if kind == b"IEND":
+                if count != 0 or end != len(data) or not seen_data or size is None:
+                    invalid()
+                return size
+            pos = end
+        invalid()
+
+    if suffix in {".jpg", ".jpeg"}:
+        if not data.startswith(b"\xff\xd8") or not data.endswith(b"\xff\xd9"):
+            invalid()
+        pos, size = 2, None
+        sof = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+               0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+        while pos < len(data):
+            if data[pos] != 0xFF:
+                invalid()
+            while pos < len(data) and data[pos] == 0xFF:
+                pos += 1
+            if pos >= len(data):
+                invalid()
+            code = data[pos]
+            pos += 1
+            if code == 0xDA:
+                if size is None:
+                    invalid()
+                return size
+            if code in {0, 0xD8, 0xD9, *range(0xD0, 0xD8)}:
+                invalid()
+            if code == 1:
+                continue
+            if pos + 2 > len(data):
+                invalid()
+            count = struct.unpack_from(">H", data, pos)[0]
+            if count < 2 or pos + count > len(data):
+                invalid()
+            if code in sof:
+                if count < 8 or size is not None:
+                    invalid()
+                height, width = struct.unpack_from(">HH", data, pos + 3)
+                size = (width, height)
+            pos += count
+        invalid()
+
+    if suffix == ".webp":
+        if (len(data) < 20 or data[:4] != b"RIFF" or data[8:12] != b"WEBP"
+                or struct.unpack_from("<I", data, 4)[0] + 8 != len(data)):
+            invalid()
+        pos, canvas, picture = 12, None, None
+        while pos + 8 <= len(data):
+            kind = data[pos:pos + 4]
+            count = struct.unpack_from("<I", data, pos + 4)[0]
+            start, end = pos + 8, pos + 8 + count
+            if end + (count & 1) > len(data):
+                invalid()
+            if kind in {b"ANIM", b"ANMF"}:
+                invalid()
+            if kind == b"VP8X":
+                if count != 10 or canvas is not None or data[start] & 0x02:
+                    invalid()
+                canvas = (int.from_bytes(data[start + 4:start + 7], "little") + 1,
+                          int.from_bytes(data[start + 7:start + 10], "little") + 1)
+            if kind == b"VP8 ":
+                if count < 10 or picture is not None or data[start] & 1 or data[start + 3:start + 6] != b"\x9d\x01\x2a":
+                    invalid()
+                picture = (int.from_bytes(data[start + 6:start + 8], "little") & 0x3FFF,
+                           int.from_bytes(data[start + 8:start + 10], "little") & 0x3FFF)
+            if kind == b"VP8L":
+                if count < 5 or picture is not None or data[start] != 0x2F:
+                    invalid()
+                bits = int.from_bytes(data[start + 1:start + 5], "little")
+                picture = ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1)
+            pos = end + (count & 1)
+        if pos != len(data) or picture is None or (canvas is not None and canvas != picture):
+            invalid()
+        return picture
+    invalid()
+
+
+class _Images(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.images: list[dict[str, str | None]] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            keys = [key for key, _ in attrs]
+            if len(keys) != len(set(keys)):
+                raise ContractError("duplicate image attributes in generated page")
+            self.images.append(dict(attrs))
+
+
+def _used_images(brief: dict, html: str) -> dict[str, dict]:
+    parser = _Images()
+    parser.feed(html)
+    parser.close()
+    inventory = {item["id"]: item for item in brief["assets"]}
+    used: dict[str, dict] = {}
+    for image in parser.images:
+        asset = inventory.get(image.get("data-asset-id"))
+        if asset is None or image.get("src") != asset["path"]:
+            raise ContractError("generated image is not exactly an allowed brief asset")
+        rel = asset["path"]
+        if rel in used and used[rel] != asset:
+            raise ContractError("ambiguous generated asset path")
+        used[rel] = asset
+    return used
+
+
+def _read_assets(root: Path, used: dict[str, dict]) -> tuple[dict[str, bytes], list[dict]]:
+    output: dict[str, bytes] = {}
+    identities: list[dict] = []
+    total = 0
+    for rel, meta in sorted(used.items()):
+        data = _read_regular(_asset_path(root, rel), min(MAX_ASSET, MAX_ASSETS - total))
+        total += len(data)
+        if total > MAX_ASSETS:
+            raise ContractError("aggregate asset byte cap exceeded")
+        width, height = _raster_size(data, PurePosixPath(rel).suffix.lower())
+        if (not 1 <= width <= 16384 or not 1 <= height <= 16384
+                or width * height > MAX_PIXELS
+                or (width, height) != (meta["width"], meta["height"])):
+            raise ContractError("asset header dimensions do not match approved metadata")
+        output[rel] = data
+        identities.append({"path": rel, "id": meta["id"], "sha256": _sha(data),
+                           "bytes": len(data), "width": width, "height": height})
+    return output, identities
+
+
+def _load_inputs(brief_raw, recipe_raw):
+    bp, rp = _local_path(brief_raw), _local_path(recipe_raw)
+    bbytes, rbytes = _read_regular(bp, MAX_JSON), _read_regular(rp, MAX_JSON)
+    brief = load_brief(bp)
+    recipe = load_recipe(rp, brief)
+    originals = (bp, rp, bbytes, rbytes)
+
+    def verify():
+        if _read_regular(bp, MAX_JSON) != bbytes or _read_regular(rp, MAX_JSON) != rbytes:
+            raise ContractError("brief or recipe changed during operation")
+
+    verify()
+    return brief, recipe, originals, verify
+
+
+def _canonical(brief, recipe):
+    html = compile_page(brief, recipe)
+    if not isinstance(html, str):
+        raise ContractError("compiler did not return HTML text")
+    page = html.encode("utf-8")
+    if len(page) > MAX_PAGE:
+        raise ContractError("generated page exceeds byte cap")
+    result = static_check(brief, recipe, html)
+    return html, page, result
+
+
+def _output_target(raw) -> Path:
+    p = _local_path(raw)
+    if p.name in {"", ".", ".."} or _exists(p):
+        raise ContractError("output must be a fresh nonexisting directory")
+    parent = p.parent
+    if not parent.is_dir() or parent.resolve(strict=True) != parent:
+        raise ContractError("output parent must exist and have no symlink or alias components")
+    return p
+
+
+def _remove_owned(path: Path, token: tuple, directory=False) -> None:
+    """Best-effort cleanup only our still-identical files or empty directories."""
+    try:
+        st = path.lstat()
+        if directory:
+            if _ident(st) == token:
+                path.rmdir()
+        elif _stamp(st) == token:
+            path.unlink()
+    except OSError:
+        pass
+
+
+def _write_new(path: Path, data: bytes) -> tuple:
+    """Exclusive file create; never replace an existing path."""
+    with path.open("xb") as f:
+        try:
+            f.write(data)
+            f.flush()
+            token = _stamp(os.fstat(f.fileno()))
+        except BaseException:
+            token = _stamp(os.fstat(f.fileno()))
+            f.close()
+            _remove_owned(path, token)
+            raise
+    return token
+
+
+def _publish(stage: Path, out: Path, files: dict[str, bytes], receipt: bytes, verify_sources) -> None:
+    """Stage first, reserve final directory exclusively; receipt is last.
+    Portable no-overwrite, not atomic crash recovery/concurrent-reader isolation.
+    """
+    owned_dirs: list[tuple[Path, tuple]] = []
+    owned_files: list[tuple[Path, tuple]] = []
+    out.mkdir(mode=0o700, exist_ok=False)
+    owned_dirs.append((out, _ident(out.lstat())))
+    try:
+        ordered = sorted(files, key=lambda s: (s == "index.html", s))
+        dirs = {p for rel in ordered for p in PurePosixPath(rel).parents if str(p) != "."}
+        for rel in sorted(dirs, key=lambda p: (len(p.parts), str(p))):
+            d = out.joinpath(*rel.parts)
+            d.mkdir(mode=0o700, exist_ok=False)
+            owned_dirs.append((d, _ident(d.lstat())))
+        for rel in ordered:
+            data = _read_regular(stage / rel, max(MAX_ASSET, MAX_PAGE))
+            if data != files[rel]:
+                raise ContractError("staged artifact changed before publication")
+            dst = out / rel
+            owned_files.append((dst, _write_new(dst, data)))
+            if _read_regular(dst, max(MAX_ASSET, MAX_PAGE)) != data:
+                raise ContractError("published artifact readback mismatch")
+        verify_sources()
+        if _read_regular(stage / "receipt.json", MAX_JSON) != receipt:
+            raise ContractError("staged receipt changed")
+        receipt_path = out / "receipt.json"
+        owned_files.append((receipt_path, _write_new(receipt_path, receipt)))
+        if _read_regular(receipt_path, MAX_JSON) != receipt:
+            raise ContractError("published receipt readback mismatch")
+    except BaseException:
+        for path, token in reversed(owned_files):
+            _remove_owned(path, token)
+        for path, token in reversed(owned_dirs):
+            _remove_owned(path, token, directory=True)
+        raise
+
+
+def _build(args):
+    out = _output_target(args.out)
+    brief, recipe, originals, verify_inputs = _load_inputs(args.brief, args.recipe)
+    html, page, check = _canonical(brief, recipe)
+    if check.get("static_status") != "pass":
+        return {"status": "fail", "stage": "static_check", "static": check,
+                "rendered": "UNOBSERVED", "verified_delivery": False}, 1
+
+    used = _used_images(brief, html)
+    root = _pack_root(args.assets if args.assets is not None else originals[0].parent)
+    files, identities = _read_assets(root, used)
+    files["index.html"] = page
+
+    def verify_sources():
+        verify_inputs()
+        again, ids = _read_assets(root, used)
+        if ids != identities or any(again[rel] != files[rel] for rel in again):
+            raise ContractError("approved local asset bytes changed during build")
+
+    verify_sources()
+    record = {"schema": "dmh.build.receipt.v1", "brief_id": brief["id"],
+              "brief_sha256": _sha(originals[2]), "recipe_sha256": _sha(originals[3]),
+              "page": {"path": "index.html", "bytes": len(page), "sha256": _sha(page)},
+              "assets": identities, "static_status": "pass", "rendered": "UNOBSERVED",
+              "verified_delivery": False, "source_writes_performed": False,
+              "source_comparison": "brief_recipe_and_referenced_assets_equal_before_receipt_publication",
+              "asset_validation": "static_container_header_and_declared_dimensions_only"}
+    receipt = _json_bytes(record)
+    with tempfile.TemporaryDirectory(prefix=".dmh-stage-", dir=out.parent) as td:
+        stage = Path(td)
+        for rel, data in files.items():
+            dst = stage / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            _write_new(dst, data)
+        _write_new(stage / "receipt.json", receipt)
+        _publish(stage, out, files, receipt, verify_sources)
+    return {"status": "static_pass_render_unobserved", "static": check,
+            "output": str(out), "page": record["page"], "assets": identities,
+            "receipt_sha256": _sha(receipt), "rendered": "UNOBSERVED",
+            "verified_delivery": False}, 0
+
+
+def _no_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ContractError("duplicate key in output receipt")
+        result[key] = value
+    return result
+
+
+def _receipt_status(path, brief, originals, page, assets):
+    rp = path.parent / "receipt.json"
+    if not _exists(rp):
+        return {"status": "UNOBSERVED", "reason": "no build receipt; canonical-source check only"}
+    raw = _read_regular(rp, MAX_JSON)
+    rec = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+    if not isinstance(rec, dict) or (rec.get("schema") != "dmh.build.receipt.v1"
+            or rec.get("brief_id") != brief["id"] or rec.get("brief_sha256") != _sha(originals[2])
+            or rec.get("recipe_sha256") != _sha(originals[3])
+            or rec.get("page") != {"path": path.name, "bytes": len(page), "sha256": _sha(page)}
+            or rec.get("assets") != assets or rec.get("static_status") != "pass"
+            or rec.get("rendered") != "UNOBSERVED" or rec.get("verified_delivery") is not False):
+        raise ContractError("build receipt does not bind this exact brief/recipe/page/used assets")
+    return {"status": "PASS", "sha256": _sha(raw), "basis": "local receipt consistency, not signature"}
+
+
+def _unobserved(reason):
+    return {"status": "UNOBSERVED", "errors": [], "warnings": [reason],
+            "observations": {}, "capability": "UNOBSERVED"}
+
+
+def _check(args):
+    brief, recipe, originals, verify_inputs = _load_inputs(args.brief, args.recipe)
+    html, expected, expected_check = _canonical(brief, recipe)
+    path = _local_path(args.page)
+    actual = _read_regular(path, MAX_PAGE)
+    # Do not render arbitrary HTML as if it were a v1 generated page.
+    if expected_check.get("static_status") != "pass" or actual != expected:
+        return {"status": "fail", "reason": "page is not the exact statically admitted canonical compiler output",
+                "canonical_page_match": actual == expected, "static": expected_check,
+                "rendered": "UNOBSERVED", "verified_delivery": False}, 1
+    used = _used_images(brief, html)
+    root = _pack_root(path.parent)
+    asset_bytes, assets = _read_assets(root, used)
+    receipt = _receipt_status(path, brief, originals, actual, assets)
+
+    def verify():
+        verify_inputs()
+        if _read_regular(path, MAX_PAGE) != actual:
+            raise ContractError("candidate page changed during check")
+        again, ids = _read_assets(root, used)
+        if again != asset_bytes or ids != assets:
+            raise ContractError("candidate assets changed during check")
+        if _receipt_status(path, brief, originals, actual, assets) != receipt:
+            raise ContractError("candidate receipt changed during check")
+
+    verify()
+    runtime = _unobserved("browser disabled by --browser none")
+    if args.browser == "auto":
+        try:
+            from .browser import browser_check
+        except ImportError:
+            runtime = _unobserved("optional supported browser adapter unavailable")
+        else:
+            runtime = browser_check(path, backend="auto", brief=brief, recipe=recipe)
+            if not isinstance(runtime, dict) or runtime.get("status") not in {"PASS", "FAIL", "UNOBSERVED"}:
+                runtime = _unobserved("browser adapter returned no qualified status")
+            elif runtime.get("status") == "PASS" and (runtime.get("page_sha256") != _sha(actual)
+                                                       or runtime.get("rendered") != "OBSERVED"):
+                reported = runtime
+                runtime = _unobserved("browser PASS lacked matching observed canonical artifact evidence")
+                runtime["adapter_report"] = reported
+    verify()
+    state = runtime["status"]
+    outcome = {"status": "static_pass_render_pass" if state == "PASS" else
+               ("fail" if state == "FAIL" else "static_pass_render_unobserved"),
+               "static": expected_check, "canonical_page_match": True,
+               "asset_validation": "static_container_header_and_declared_dimensions_only",
+               "receipt": receipt, "browser": runtime, "rendered": runtime.get("rendered", "UNOBSERVED"),
+               "render_status": state,
+               "human_quality": "UNOBSERVED", "verified_delivery": False}
+    return outcome, (0 if state == "PASS" else 1 if state == "FAIL" else 3)
+
+
+def _plan(args):
+    path = _local_path(args.brief)
+    before = _read_regular(path, MAX_JSON)
+    brief = load_brief(path)
+    catalog_path = None if args.catalog is None else _local_path(args.catalog)
+    result = plan(brief, catalog_path=catalog_path)
+    if _read_regular(path, MAX_JSON) != before:
+        raise ContractError("brief changed during planning")
+    return result, 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m dmh",
+        description="Plan, build and check bounded local static formula pages.")
+    subs = parser.add_subparsers(dest="command", required=True)
+    planning = subs.add_parser("plan", help="show compatible formula choices, no output writes")
+    planning.add_argument("brief")
+    planning.add_argument("--catalog")
+    build = subs.add_parser("build", help="write a fresh static candidate; does not verify rendering")
+    build.add_argument("brief")
+    build.add_argument("recipe")
+    build.add_argument("--out", required=True)
+    build.add_argument("--assets", help="local pack root containing assets/; defaults to brief parent")
+    check = subs.add_parser("check", help="verify canonical artifact and optional supported browser status")
+    check.add_argument("brief")
+    check.add_argument("recipe")
+    check.add_argument("--page", required=True)
+    check.add_argument("--browser", choices=("auto", "none"), default="none")
+    args = parser.parse_args(argv)
+    try:
+        result, code = {"plan": _plan, "build": _build, "check": _check}[args.command](args)
+        print(_json_bytes(result).decode("utf-8"), end="")
+        return code
+    except (ContractError, OSError, ValueError, UnicodeError) as exc:
+        print(_json_bytes({"status": "fail", "error": str(exc), "rendered": "UNOBSERVED",
+                           "verified_delivery": False}).decode("utf-8"), end="")
+        return 2

@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "status": "metadata_corpus_frozen__visual_review_in_progress",
+  "status": "bounded_reference_studies_complete__formula_candidates_extracted",
   "reviewed_on": "2026-12-29",
   "source_issue": "https://github.com/Riel-Kim/DumbModelHarness/issues/177",
   "candidate_target": 200,
   "unique_preview_keys": 209,
   "selection_target": 30,
-  "visual_review_complete": false,
-  "selected_count": null,
-  "recreated_count": 0,
+  "visual_review_complete": true,
+  "selected_count": 30,
+  "recreated_count": 30,
   "source_lanes": {
     "static_templates": 37,
     "bespoke_standalone": 22,
@@ -18,7 +18,7 @@
     "public_showcases": 33,
     "vue_svelte": 12
   },
-  "notes": "Counts are unique normalized candidate URL keys, not proven distinct visual compositions. The private source/provenance and review register is the working evidence; do not infer reuse rights or quality from candidate entries. The reference stage precedes formula design and product implementation.",
+  "notes": "Counts record private research observations, including partial appearance ratings. Thirty independently authored original hero/adjacent visual studies received bounded AI review of actual desktop states, own narrow CSS viewport and representative local interactions. Reference mobile, full-site parity, exact animation, rights clearance, human quality and model improvement are not established. Reference source code, logos, text, screenshots and images are not distributed. The proposed formula ranges are not universally validated.",
   "capture_tools": [
     {
       "name": "Playwright",
@@ -70,5 +70,11 @@
       "role": "optional authorized single-file archive; not complete design measurements"
     }
   ],
-  "qualification": "Research only; tool source/licenses checked. No software installation, capture implementation, source reuse, archive collection or rendering-quality claim. Only public visual observation and explicitly authorized content; no original reference code or images in product output."
+  "qualification": "Research only; tool source/licenses checked. No software installation, capture implementation, source reuse, archive collection or rendering-quality claim. Only public visual observation and explicitly authorized content; no original reference code or images in product output.",
+  "candidate_appearance_rating_count": 188,
+  "candidate_unscored_count": 21,
+  "independent_second_reviews": 59,
+  "diversity_checks": 9,
+  "bounded_recreation_independent_ai_review_count": 30,
+  "raw_formula_candidate_count": 61
 }

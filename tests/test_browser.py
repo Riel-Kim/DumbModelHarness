@@ -1,0 +1,247 @@
+"""Browser adapter source/simulated receipt tests. No real browser is launched."""
+from copy import deepcopy
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import MagicMock, Mock, patch
+
+from dmh.browser import browser_check, _assess_profile, _expected_images
+
+
+def _sim_inputs():
+    # Deliberately minimal internal observation fixture; not a real contract input.
+    brief = {
+        "copy": {"headline": "Local reading", "lead": "", "adjacent_heading": "Details",
+                 "adjacent_lead": ""},
+        "actions": [{"id": "details", "label": "Details", "href": "#dmh-adjacent"}],
+        "evidence": [{"id": "first", "title": "Sample", "body": "Example record",
+                      "label": "", "asset_id": None}],
+        "assets": [],
+    }
+    recipe = {
+        "hero": {"variant": "text", "media_id": None, "action_ids": ["details"]},
+        "adjacent": {"variant": "text", "evidence_ids": ["first"]},
+    }
+    return brief, recipe
+
+
+def _sim_role(key, asset_id=None):
+    rect = {"x": 20, "y": 40, "w": 200, "h": 28}
+    return {"key": key, "visible": True, "shapes": [rect], "line_boxes": [rect],
+            "clipped": False, "horizontal_outside": False, "asset_id": asset_id,
+            "loaded": True if asset_id else None, "natural_width": 320 if asset_id else None,
+            "natural_height": 240 if asset_id else None,
+            "contrast": None if asset_id else {"ratio": 5.5, "threshold": 4.5}}
+
+
+def _sim_profile():
+    obs = {
+        "root_present": True, "root_count": 1, "h1_count": 1, "h2_count": 1,
+        "adjacent_heading_count": 1,
+        "action_ids": ["details"], "evidence_ids": ["first"],
+        "inner_width": 390, "inner_height": 844, "client_width": 375,
+        "scroll_width": 375, "reduced_motion": True, "font_status": "loaded",
+        "roles": [_sim_role(k) for k in ("headline:", "action:details", "adjacent-heading:",
+                  "evidence-title:first", "evidence-body:first")], "overlap": [],
+    }
+    return {
+        "profile": "simulated-narrow", "viewport_requested": {"width": 390, "height": 844},
+        "motion_requested": "reduce", "initial": deepcopy(obs), "adjacent": deepcopy(obs),
+        "actions": [{"id": "details", "count": 1, "href": "#dmh-adjacent",
+                     "hit": {"reachable": True}, "observed": True,
+                     "target": {"hash": "#dmh-adjacent", "visible": True,
+                                "unoccluded": True}}],
+        "focus": [{"id": "details", "focus_visible": True,
+                   "indicator_style": True, "unoccluded": True}],
+    }
+
+
+class BrowserNoRuntimeTests(unittest.TestCase):
+    def test_none_neither_reads_nor_imports_nor_claims_render(self):
+        with patch("dmh.browser._prepare") as prepare, patch("dmh.browser._load_playwright") as load:
+            result = browser_check("not-a-file", backend="none")
+        prepare.assert_not_called()
+        load.assert_not_called()
+        self.assertEqual(result["status"], "UNOBSERVED")
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+        self.assertEqual(result["observations"], [])
+        self.assertFalse(result["verified_delivery"])
+
+    def test_auto_requires_canonical_inputs(self):
+        with patch("dmh.browser._prepare") as prepare, patch("dmh.browser._load_playwright") as load:
+            result = browser_check("not-a-file", backend="auto")
+        prepare.assert_not_called()
+        load.assert_not_called()
+        self.assertEqual(result["status"], "UNOBSERVED")
+        self.assertIn("canonical_input_required", [d["code"] for d in result["unknowns"]])
+
+    def test_noncanonical_bytes_refused_before_browser_import(self):
+        # Mock only contract/compiler/static-check internals. Check actual file
+        # equality in _prepare, without opening a browser or real project.
+        brief, recipe = _sim_inputs()
+        with TemporaryDirectory() as directory:
+            page = Path(directory) / "index.html"
+            page.write_bytes(b"independent inert noncanonical document")
+            with patch("dmh.contract.validate_brief", return_value=brief), \
+                 patch("dmh.contract.validate_recipe", return_value=recipe), \
+                 patch("dmh.compiler.compile_page", return_value="canonical inert document"), \
+                 patch("dmh.browser._load_playwright") as load:
+                result = browser_check(page, backend="auto", brief=brief, recipe=recipe)
+            load.assert_not_called()
+            self.assertEqual(page.read_bytes(), b"independent inert noncanonical document")
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+        self.assertIn("canonical_artifact_refused", [d["code"] for d in result["errors"]])
+        self.assertFalse(result["verified_delivery"])
+
+    def test_unreferenced_media_not_required_when_dependency_unavailable(self):
+        brief, recipe = _sim_inputs()
+        brief["assets"] = [{"id": "unused", "path": "assets/not-copied.webp",
+                            "width": 320, "height": 240}]
+        exact = b"canonical inert document"
+        with TemporaryDirectory() as directory:
+            page = Path(directory) / "index.html"
+            page.write_bytes(exact)
+            with patch("dmh.contract.validate_brief", return_value=brief), \
+                 patch("dmh.contract.validate_recipe", return_value=recipe), \
+                 patch("dmh.compiler.compile_page", return_value=exact.decode()), \
+                 patch("dmh.checks.static_check", return_value={"static_status": "pass"}), \
+                 patch("dmh.browser._load_playwright", side_effect=ImportError("simulated")) as load:
+                result = browser_check(page, backend="auto", brief=brief, recipe=recipe)
+            load.assert_called_once_with()
+            self.assertEqual(page.read_bytes(), exact)
+        self.assertEqual(result["status"], "UNOBSERVED")
+        self.assertEqual(result["page_sha256"], sha256(exact).hexdigest())
+        self.assertEqual(result["expected_image_ids"], [])
+        self.assertFalse(result["capability"]["imported"])
+        self.assertFalse(result["capability"]["launched"])
+        self.assertFalse(result["capability"]["observed"])
+        self.assertEqual(result["observations"], [])
+
+    def test_simulated_ordinary_browser_launch_failure_is_unobserved_no_fallback(self):
+        brief, recipe = _sim_inputs()
+        exact = b"canonical inert document"
+        page = MagicMock()
+        page.read_bytes.return_value = exact
+        manager = MagicMock()
+        manager.__enter__.return_value.chromium.launch.side_effect = RuntimeError("simulated")
+        normal_loader = Mock(return_value=manager)
+        with patch("dmh.browser._prepare", return_value=(page, brief, recipe, set(),
+                                                          sha256(exact).hexdigest())), \
+             patch("dmh.browser._load_playwright", return_value=normal_loader):
+            result = browser_check("unused", backend="auto", brief=brief, recipe=recipe)
+        normal_loader.assert_called_once_with()
+        manager.__enter__.return_value.chromium.launch.assert_called_once_with(
+            headless=True, chromium_sandbox=True)
+        self.assertEqual(result["status"], "UNOBSERVED")
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+        self.assertTrue(result["capability"]["imported"])
+        self.assertFalse(result["capability"]["launched"])
+        self.assertFalse(result["capability"]["observed"])
+        self.assertEqual(result["observations"], [])
+        self.assertIn("supported_browser_observation_incomplete",
+                      [d["code"] for d in result["unknowns"]])
+
+    def test_static_refusal_blocks_browser_dependency(self):
+        brief, recipe = _sim_inputs()
+        exact = b"canonical inert document"
+        with TemporaryDirectory() as directory:
+            page = Path(directory) / "index.html"
+            page.write_bytes(exact)
+            with patch("dmh.contract.validate_brief", return_value=brief), \
+                 patch("dmh.contract.validate_recipe", return_value=recipe), \
+                 patch("dmh.compiler.compile_page", return_value=exact.decode()), \
+                 patch("dmh.checks.static_check", return_value={"static_status": "fail"}), \
+                 patch("dmh.browser._load_playwright") as load:
+                result = browser_check(page, backend="auto", brief=brief, recipe=recipe)
+            load.assert_not_called()
+            self.assertEqual(page.read_bytes(), exact)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+
+
+class BrowserSimulatedReceiptClassificationTests(unittest.TestCase):
+    """These test classifiers only; all inputs are artificial measurements."""
+    def setUp(self):
+        self.brief, self.recipe = _sim_inputs()
+        self.view = _sim_profile()
+
+    def _assess(self):
+        return _assess_profile(self.view, self.brief, self.recipe)
+
+    def test_consistent_simulation_no_hard_error_and_no_visual_claim(self):
+        errors, warnings, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertEqual(unknowns, [])
+        self.assertIn("scope_limit", [d["code"] for d in warnings])
+
+    def test_required_role_missing_clipped_and_horizontal_overflow(self):
+        obs = self.view["initial"]
+        obs["scroll_width"] = 411
+        obs["roles"] = [r for r in obs["roles"] if r["key"] != "evidence-body:first"]
+        obs["roles"][0]["clipped"] = True
+        obs["overlap"] = [["headline:", "action:details"]]
+        errors, _, _ = self._assess()
+        self.assertTrue({"horizontal_document_overflow", "required_role_count",
+                         "role_clipping_or_overflow", "essential_role_overlap"} <=
+                        {d["code"] for d in errors})
+
+    def test_runtime_contrast_unknown_distinct_from_observed_failure(self):
+        self.view["initial"]["roles"][0]["contrast"] = {
+            "ratio": None, "threshold": 4.5, "reason": "image-or-gradient-backing"}
+        self.view["adjacent"]["roles"][0]["contrast"] = {"ratio": 3.7, "threshold": 4.5}
+        errors, _, unknowns = self._assess()
+        self.assertIn("runtime_solid_contrast", [d["code"] for d in errors])
+        self.assertIn("runtime_solid_contrast_unobserved", [d["code"] for d in unknowns])
+
+    def test_actual_action_and_focus_failures_not_hidden_as_warning(self):
+        self.view["actions"][0]["target"]["unoccluded"] = False
+        self.view["focus"][0]["focus_visible"] = False
+        errors, _, _ = self._assess()
+        self.assertTrue({"action_target_not_visible", "keyboard_focus_path"} <=
+                        {d["code"] for d in errors})
+
+    def test_activation_not_observed_does_not_get_incorrect_pass(self):
+        self.view["actions"][0]["observed"] = False
+        errors, _, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertIn("action_activation_unobserved", [d["code"] for d in unknowns])
+
+    def test_viewport_and_reduced_motion_mismatch_unobserved(self):
+        self.view["initial"]["inner_width"] = 400
+        self.view["adjacent"]["reduced_motion"] = False
+        errors, _, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertTrue({"viewport_mismatch", "motion_preference_unconfirmed"} <=
+                        {d["code"] for d in unknowns})
+
+    def test_same_approved_image_can_appear_in_two_declared_roles(self):
+        self.brief["assets"] = [{"id": "item", "width": 320, "height": 240}]
+        self.brief["evidence"][0]["asset_id"] = "item"
+        self.recipe["hero"].update(variant="image", media_id="item")
+        self.recipe["adjacent"]["variant"] = "image"
+        self.assertEqual(_expected_images(self.brief, self.recipe), ["item", "item"])
+        for state in ("initial", "adjacent"):
+            roles = self.view[state]["roles"]
+            roles.insert(2, _sim_role("image:item", "item"))
+            roles.append(_sim_role("image:first", "item"))
+        errors, _, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertEqual(unknowns, [])
+        self.view["adjacent"]["roles"].pop()
+        errors, _, _ = self._assess()
+        self.assertIn("rendered_image_roster_mismatch", [d["code"] for d in errors])
+
+    def test_observed_image_declared_dimension_mismatch_fails(self):
+        self.brief["assets"] = [{"id": "item", "width": 320, "height": 240}]
+        self.recipe["hero"].update(variant="image", media_id="item")
+        for state in ("initial", "adjacent"):
+            self.view[state]["roles"].insert(2, _sim_role("image:item", "item"))
+        self.view["initial"]["roles"][2]["natural_width"] = 160
+        errors, _, _ = self._assess()
+        self.assertIn("actual_image_load_or_dimensions", [d["code"] for d in errors])
+
+
+if __name__ == "__main__":
+    unittest.main()

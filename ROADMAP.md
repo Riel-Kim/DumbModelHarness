@@ -1,42 +1,11 @@
 # Roadmap
 
-The user-selected direction is an original UI design formula harness. The previous general maintenance implementation is not part of this project. Work through the milestones in order; do not advance by claiming unobserved results.
+The project is an original UI-design formula harness, not the previous general maintenance implementation. Progress follows the evidence.
 
-## 1. Candidate corpus — current
+1. **Reference research — completed within the study scope.** 209 candidate entries, shortlist 30, and 21 free web-font candidates. Candidate counts include partial or unavailable appearance evidence; metadata alone is not quality.
+2. **Independent visual studies — completed within the selected slice.** 30 original implementations and bounded AI comparisons of actual desktop hero/adjacent states and own narrow-view/representative local behavior. No exact full-site, native mobile, animation, human quality or reuse-rights conclusion.
+3. **Formula extraction and first architecture — initial completed.** 61 raw candidate mechanisms with study IDs and measured relationships; distinct topology, media/type/transition, local behavior and guard contracts. Inactive variants remain evidence-only. Proposed tunable ranges require qualification through novel compositions.
+4. **Executable prototype — in progress.** The first static slice has a strict brief/recipe contract, deterministic compatible plan, scoped compiler, fresh output and static checks, optional browser adapter with honest unobserved status. Local unit/static tests and managed-preview development checks are recorded. Next: marker-bounded existing-page staging and true input preservation; compact selection and bounded repair; tested typography and additional composition families; supported browser parity. Do not treat a compile or structural test as a visual quality assessment.
+5. **Same-model matched comparison — not yet enrolled.** Freeze new briefs, identical facts/assets, equal model, time/call/token and tool opportunity, a common semantic/static and real rendered evaluator, and separate blind independent human design assessment from objective measurements. Include failed and incomplete tasks; record human curation, authoring and preparation costs separately.
 
-- Identify open-source capture, inspection and reconstruction tools, plus publicly viewable design sources.
-- Record roughly 200 distinct landing-page candidates, their source links, visual states and provenance. Deduplicate.
-- Assemble a shortlist of free-use, web-embeddable Korean and English fonts; check exact license and redistribution terms.
-- Review actual visual evidence and select about 30 references. Record why each was selected or excluded.
-
-**Gate:** A reviewable candidate register and a curated 30-reference study set. URLs or metadata alone are not a quality assessment.
-
-## 2. Reference recreation and evidence
-
-- Recreate the 30 selected landing-page hero/adjacent-section slices using independent implementation and suitable original or licensed substitutes, not copied reference code or imagery.
-- Freeze viewport, state, content and rendering conditions. Compare original and recreated renders for geometry, hierarchy, responsive behavior, typography, spacing, color and visual differences.
-- Record unresolved gaps, substitutions and independent human review instead of claiming a perfect match.
-
-**Gate:** A reviewed reconstruction and measured evidence for each selected reference. Do not confuse fidelity to a reference with original-design quality.
-
-## 3. Design formula and harness architecture
-
-- Use the reconstruction evidence to design compact, parameterized formulas: semantic layout/content roles, adjustable ranges, typography, palette roles, breakpoints, substitutions, compatibility and exclusions.
-- Specify how a new brief is mapped to compatible formulas and how each formula can be checked.
-
-**Gate:** Evidence-backed formulas with meaningful variation ranges and composition rules, not screenshots, copied CSS or generic style adjectives.
-
-## 4. Implement and verify the bounded workflow
-
-- Build formula selection and composition, actual rendering, deterministic layout/overflow/contrast/interaction checks, bounded corrections and honest failure reporting.
-- Use appropriately licensed fonts and original assets.
-
-**Gate:** Demonstrate a new brief from formula selection through real rendered evidence.
-
-## 5. Test and improve with the same small model
-
-- Freeze new briefs, comparable time/call/token budgets and accessible references before attempts.
-- Compare direct Luna Low, a pinned relevant public design skill when available, and the formula harness. Include all outcomes, even failures or incomplete work.
-- Separately evaluate human blind design judgement, objective responsive/function checks, and reference reproduction fidelity. Account for human curation, formula-authoring and preparation effort.
-
-**Gate:** Improve the design process and structure only from real observed shortcomings. Do not claim reference-level or frontier-level quality without independent evidence.
+The success criterion is improved practical output quality and reliability for the same small model. The current prototype establishes neither frontier-level quality nor a guaranteed success rate.
