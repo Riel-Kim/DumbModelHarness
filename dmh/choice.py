@@ -20,6 +20,17 @@ _FONT_PAIRS = ("system_sans", "system_editorial")
 _DENSITIES = ("calm", "regular", "compact")
 
 
+class ChoicePrequalificationError(ContractError):
+    """A typed static gate outcome, not malformed actor transport."""
+
+    def __init__(self, outcome: str):
+        if outcome not in ("contract_rejected", "production_rejected", "common_unknown",
+                           "common_rejected", "framing_rejected"):
+            raise ValueError("unknown static prequalification outcome")
+        self.outcome = outcome
+        super().__init__("choice: resolved candidate failed frozen static prequalification: " + outcome)
+
+
 def canonical_bytes(value) -> bytes:
     """Canonical JSON representation for local receipts, without trailing LF."""
     try:
@@ -396,6 +407,8 @@ def freeze_plan(
     brief: dict, catalog_path: str | Path | None = None, *,
     eligible_choice_ids: list[str] | tuple[str, ...] | None = None,
     palette_selection: dict | None = None,
+    requirements: dict | None = None,
+    whole_hero_asset_id: str | None = None,
 ) -> FrozenPlan:
     """Bind plan and packet before reveal; optional IDs are controller prequalification.
 
@@ -404,15 +417,21 @@ def freeze_plan(
     roster. Source plan stays private; actor sees only the filtered packet.
     Optional palette selection must already bind externally approved IDs and
     the brief/report identity; no extra cards and no implicit approval.
+    Explicit common requirements are bound before the planner cap and reveal;
+    the same normalized requirements and optional whole ID are required at resolve.
     """
     normalized = validate_brief(brief)
     path = catalog.DEFAULT_CATALOG if catalog_path is None else Path(catalog_path)
     before = _read_catalog_bytes(path)
     source = catalog.load_catalog(path)
-    if palette_selection is None:
-        full = catalog.plan(normalized, catalog_path=path)
+    if requirements is None and whole_hero_asset_id is None:
+        if palette_selection is None:
+            full = catalog.plan(normalized, catalog_path=path)
+        else:
+            full = catalog.plan(normalized, catalog_path=path, palette_selection=palette_selection)
     else:
-        full = catalog.plan(normalized, catalog_path=path, palette_selection=palette_selection)
+        full = catalog.plan(normalized, catalog_path=path, palette_selection=palette_selection,
+                            requirements=requirements, whole_hero_asset_id=whole_hero_asset_id)
     # This detects changed observed input bytes during planning, not a signature
     # or an atomic snapshot against a concurrent replace-and-restore attacker.
     if _read_catalog_bytes(path) != before or _parse(before, catalog.MAX_CATALOG_BYTES) != source:
@@ -428,7 +447,7 @@ def freeze_plan(
     return FrozenPlan(b, p, q, cd, bd, pd, qd, identity, original, sd, ids, mode, ed)
 
 
-def _checked_frame(brief, frozen: FrozenPlan):
+def _checked_frame(brief, frozen: FrozenPlan, *, requirements=None, whole_hero_asset_id=None):
     if type(frozen) is not FrozenPlan:
         raise ContractError("choice: expected controller-owned FrozenPlan")
     normalized = validate_brief(brief)
@@ -453,6 +472,11 @@ def _checked_frame(brief, frozen: FrozenPlan):
     ):
         raise ContractError("choice: stale or inconsistent frozen input")
     source_plan, plan, packet = frozen.source_plan, frozen.plan, frozen.packet
+    _, context = catalog.requirement_context(normalized, requirements, whole_hero_asset_id)
+    frozen_context = {k: source_plan[k] for k in ("requirements_sha256", "whole_hero_asset_id")
+                      if k in source_plan}
+    if frozen_context != context:
+        raise ContractError("choice: missing or stale frozen common requirements/framing")
     expected, ids, mode = _eligible_projection(
         source_plan, None if frozen.eligibility_mode == "all" else frozen.eligible_choice_ids,
     )
@@ -502,14 +526,20 @@ def _within(value, domain):
     )
 
 
-def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str) -> dict:
+def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str, *,
+                   requirements: dict | None = None,
+                   whole_hero_asset_id: str | None = None) -> dict:
     """Resolve one exact raw response against its original frozen base recipe.
 
     No stateful retry/repair counter here: the controller owns attempts and raw
     receipts. A subsequent allowed repair is a full replacement, not a patch
     against an already-resolved recipe. No automatic best-choice or fallback.
+    A requirements-bound frame needs the same explicit inputs and exact
+    compiled static + common pass after overrides.
     """
-    brief, plan, packet = _checked_frame(brief, frozen_plan)
+    brief, plan, packet = _checked_frame(
+        brief, frozen_plan, requirements=requirements, whole_hero_asset_id=whole_hero_asset_id,
+    )
     action = _fields(_parse(submission, MAX_SUBMISSION_BYTES), {"choice_id"}, {"overrides"})
     key = action["choice_id"]
     if type(key) is not str:
@@ -581,4 +611,11 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
     result = validate_recipe(base, brief)
     if not overrides and canonical_bytes(result) != canonical_bytes(selected):
         raise ContractError("choice: exact no-override recipe did not survive")
+    if requirements is not None:
+        req, context = catalog.requirement_context(brief, requirements, whole_hero_asset_id)
+        if {k: plan[k] for k in ("requirements_sha256", "whole_hero_asset_id") if k in plan} != context:
+            raise ContractError("choice: common requirements changed during resolve")
+        outcome = catalog.prequalify_recipe(brief, result, req, whole_hero_asset_id=whole_hero_asset_id)
+        if outcome != "pass":
+            raise ChoicePrequalificationError(outcome)
     return result

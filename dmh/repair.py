@@ -14,7 +14,7 @@ import math
 
 from .browser import _PROFILES, _assess_profile
 from .checks import static_check
-from .choice import (FrozenPlan, MAX_SUBMISSION_BYTES, _checked_frame,
+from .choice import (ChoicePrequalificationError, FrozenPlan, MAX_SUBMISSION_BYTES, _checked_frame,
                      canonical_bytes, resolve_choice)
 from .compiler import compile_page
 from .contract import ContractError
@@ -176,23 +176,44 @@ def _seal(seal):
         raise ContractError("repair: invalid original identity seal")
 
 
+def _frame_options(frame, requirements, whole_hero_asset_id):
+    """Legacy run requirements are post-plan qualification; new ones are prebound.
+
+    The same explicit whole-hero option must accompany every operation on
+    the whole-bound frame. Never infer it or substitute it from actor output.
+    """
+    if type(frame) is not FrozenPlan:
+        raise ContractError("repair: expected controller-owned frozen frame")
+    source_plan = frame.source_plan
+    if type(source_plan) is not dict:
+        raise ContractError("repair: malformed frozen source plan")
+    if "requirements_sha256" in source_plan:
+        if type(requirements) is not dict:
+            raise ContractError("repair: explicit frame-bound requirements required")
+        return {"requirements": requirements, "whole_hero_asset_id": whole_hero_asset_id}
+    if whole_hero_asset_id is not None:
+        raise ContractError("repair: whole hero requires a requirements-bound frame")
+    return {}
+
+
 def start_run(brief: dict, frame: FrozenPlan, requirements: dict, seal: InputSeal,
-              *, mode: str = "static_only", max_attempts: int = 2) -> RepairState:
+              *, mode: str = "static_only", max_attempts: int = 2,
+              whole_hero_asset_id: str | None = None) -> RepairState:
     """Bind exact requirements and offered choices, without selecting or writing."""
     if mode not in _MODES or type(max_attempts) is not int or max_attempts not in (1, 2):
         raise ContractError("repair: invalid mode or attempt limit")
     _seal(seal)
-    normalized, _, _ = _checked_frame(brief, frame)
+    normalized, _, _ = _checked_frame(brief, frame, **_frame_options(frame, requirements, whole_hero_asset_id))
     raw = _json(_requirements(normalized, requirements))
     return RepairState(Run(frame, raw, seal, mode, max_attempts,
                            _run_id(frame, raw, seal, mode, max_attempts)))
 
 
-def _bound(state, brief, frame, requirements, seal):
+def _bound(state, brief, frame, requirements, seal, *, whole_hero_asset_id=None):
     if (type(state) is not RepairState or type(state.run) is not Run
             or frame != state.run.frame or seal != state.run.seal):
         raise ContractError("repair: stale run input identity")
-    normalized, _, packet = _checked_frame(brief, frame)
+    normalized, _, packet = _checked_frame(brief, frame, **_frame_options(frame, requirements, whole_hero_asset_id))
     raw = _json(_requirements(normalized, requirements))
     r = state.run
     if (raw != r.requirements_bytes
@@ -213,11 +234,12 @@ def _attempt_id(run_id, ordinal, parent, response, count, choice, recipe, page,
 
 def prepare_attempt(state: RepairState, brief: dict, frame: FrozenPlan,
                     requirements: dict, seal: InputSeal, raw_response: bytes | None,
-                    *, prior_feedback_sha256: str | None = None) -> RepairState:
+                    *, prior_feedback_sha256: str | None = None,
+                    whole_hero_asset_id: str | None = None) -> RepairState:
     """Resolve full replacement against original frame and independently check
     the exact canonical HTML in memory; no artifact is built here.
     """
-    normalized, _ = _bound(state, brief, frame, requirements, seal)
+    normalized, _ = _bound(state, brief, frame, requirements, seal, whole_hero_asset_id=whole_hero_asset_id)
     expected = _hash(state.feedback) if state.feedback else None
     if (state.status not in ("READY", "RETRY_READY") or state.pending is not None
             or len(state.attempts) >= state.run.max_attempts
@@ -233,9 +255,20 @@ def prepare_attempt(state: RepairState, brief: dict, frame: FrozenPlan,
     status = "transport_unobserved" if raw_response is None else "response_refused"
     if raw_response is not None and 0 < count <= MAX_SUBMISSION_BYTES:
         try:
-            selected = resolve_choice(normalized, frame, raw_response)
+            selected = resolve_choice(normalized, frame, raw_response,
+                                      **_frame_options(frame, requirements, whole_hero_asset_id))
             choice_id = _decode(raw_response)["choice_id"]
             recipe = canonical_bytes(selected)
+        except ChoicePrequalificationError as exc:
+            # A syntactically valid selected recipe failed a trusted static
+            # gate. Hold without response-format feedback or a second slot.
+            status = {
+                "contract_rejected": "compiler_refused",
+                "production_rejected": "compiler_static_failed",
+                "common_unknown": "common_review_required",
+                "common_rejected": "common_failed",
+                "framing_rejected": "compiler_static_failed",
+            }[exc.outcome]
         except (ContractError, ValueError, TypeError, UnicodeError, KeyError):
             pass
         else:
@@ -524,9 +557,10 @@ def _diagnoses(browser, errors, packet, recipe):
 
 def finish_attempt(state: RepairState, brief: dict, frame: FrozenPlan,
                    requirements: dict, seal: InputSeal,
-                   observation: Observation | None = None) -> RepairState:
+                   observation: Observation | None = None, *,
+                   whole_hero_asset_id: str | None = None) -> RepairState:
     """Classify direct, identity-bound local receipts. No operation is invoked."""
-    normalized, packet = _bound(state, brief, frame, requirements, seal)
+    normalized, packet = _bound(state, brief, frame, requirements, seal, whole_hero_asset_id=whole_hero_asset_id)
     a = _pending(state)
     if a.state != "ready":
         if observation is not None:

@@ -567,16 +567,28 @@ def _check(args):
 
 
 def _plan(args):
-    path = _local_path(args.brief)
-    before = _read_regular(path, MAX_JSON)
-    brief = load_brief(path)
-    font_capture = _font_payload(brief, args.font_pack_root)
+    requirement_path, whole_id = _requirement_paths(args)
     catalog_path = None if args.catalog is None else _local_path(args.catalog)
-    result = plan(brief, catalog_path=catalog_path)
-    if _read_regular(path, MAX_JSON) != before:
-        raise ContractError("brief changed during planning")
+    if requirement_path is None:
+        path = _local_path(args.brief)
+        before = _read_regular(path, MAX_JSON)
+        brief = load_brief(path)
+        font_capture = _font_payload(brief, args.font_pack_root)
+        result = plan(brief, catalog_path=catalog_path)
+        if _read_regular(path, MAX_JSON) != before:
+            raise ContractError("brief changed during planning")
+    else:
+        (b, q), verify = _read_inputs(((args.brief, MAX_JSON), (requirement_path, MAX_JSON)))
+        brief = validate_brief(_strict_json(b))
+        requirements = _requirement_data(q)
+        font_capture = _font_payload(brief, args.font_pack_root)
+        result = plan(brief, catalog_path=catalog_path, requirements=requirements,
+                      whole_hero_asset_id=whole_id)
+        verify()
     _recheck_font_payload(brief, args.font_pack_root, font_capture)
-    return result, 0
+    if requirement_path is not None:
+        verify()
+    return result, 0 if requirement_path is None or result["choices"] else 3
 
 
 # Controller-only transport, not a signature or an artifact to send to the actor.
@@ -604,6 +616,22 @@ def _strict_json(data):
         return json.loads(data.decode("utf-8"), object_pairs_hook=pairs, parse_constant=nonfinite)
     except (UnicodeError, RecursionError) as exc:
         raise ContractError("invalid or excessively nested UTF-8 JSON") from exc
+
+
+def _requirement_paths(args):
+    """Controller opt-in only; a missing file is not implicit requirements."""
+    path = getattr(args, "requirements", None)
+    whole = getattr(args, "whole_hero_asset_id", None)
+    if path is None and whole is not None:
+        raise ContractError("whole hero requires explicit --requirements")
+    return path, whole
+
+
+def _requirement_data(raw):
+    data = _strict_json(raw)
+    if type(data) is not dict:
+        raise ContractError("requirements: expected one explicit JSON object")
+    return data
 
 
 def _encode_frame(frame):
@@ -742,19 +770,23 @@ def _palette_approval(brief, raw):
 
 
 def _freeze(args):
-    if args.palette_selection is None:
-        (b,), verify = _read_inputs(((args.brief, MAX_JSON),))
-        approval_raw = None
-    else:
-        (b, approval_raw), verify = _read_inputs(((args.brief, MAX_JSON),
-                                                  (args.palette_selection, MAX_JSON)))
-    brief = validate_brief(_strict_json(b))
+    requirement_path, whole_id = _requirement_paths(args)
+    specs = [(args.brief, MAX_JSON)]
+    if args.palette_selection is not None:
+        specs.append((args.palette_selection, MAX_JSON))
+    if requirement_path is not None:
+        specs.append((requirement_path, MAX_JSON))
+    raw, verify = _read_inputs(specs)
+    brief = validate_brief(_strict_json(raw[0]))
     font_capture = _font_payload(brief, args.font_pack_root)
-    if approval_raw is None:
-        frame = freeze_plan(brief, eligible_choice_ids=args.eligible)
-    else:
-        selection = _palette_approval(brief, approval_raw)
-        frame = freeze_plan(brief, eligible_choice_ids=args.eligible, palette_selection=selection)
+    options = {"eligible_choice_ids": args.eligible}
+    if args.palette_selection is not None:
+        options["palette_selection"] = _palette_approval(brief, raw[1])
+    if requirement_path is not None:
+        options.update(requirements=_requirement_data(raw[-1]), whole_hero_asset_id=whole_id)
+    frame = freeze_plan(brief, **options)
+    if requirement_path is not None and not frame.eligible_choice_ids:
+        raise ContractError("requirements: no eligible static-prequalified choices; no frame created")
 
     def verify_all():
         verify()
@@ -768,11 +800,18 @@ def _freeze(args):
 
 
 def _resolve(args):
-    (b, f, r), verify = _read_inputs(((args.brief, MAX_JSON), (args.frame, _FRAME_LIMIT),
-                                      (args.raw_response, MAX_SUBMISSION_BYTES)))
+    requirement_path, whole_id = _requirement_paths(args)
+    specs = [(args.brief, MAX_JSON), (args.frame, _FRAME_LIMIT),
+             (args.raw_response, MAX_SUBMISSION_BYTES)]
+    if requirement_path is not None:
+        specs.append((requirement_path, MAX_JSON))
+    raw, verify = _read_inputs(specs)
+    b, f, r = raw[:3]
     frame = _decode_frame(f)
+    options = ({"requirements": _requirement_data(raw[-1]), "whole_hero_asset_id": whole_id}
+               if requirement_path is not None else {})
     try:
-        recipe = resolve_choice(validate_brief(_strict_json(b)), frame, r)
+        recipe = resolve_choice(validate_brief(_strict_json(b)), frame, r, **options)
     except (KeyError, IndexError, TypeError, AttributeError, RecursionError) as exc:
         raise ContractError("malformed controller frame structure") from exc
     candidate = _json_bytes(recipe)
@@ -863,13 +902,15 @@ def _repair_start(args):
     from .repair_local import start_local
     return start_local(args.brief, args.frame, args.requirements, args.run_dir,
                        asset_root=args.assets, font_pack_root=args.font_pack_root,
-                       mode=args.mode, max_attempts=args.max_attempts), 0
+                       mode=args.mode, max_attempts=args.max_attempts,
+                       whole_hero_asset_id=getattr(args, "whole_hero_asset_id", None)), 0
 
 
 def _repair_step(args):
     from .repair_local import step_local
     result = step_local(args.run, args.raw_response, run_id=args.run_id,
-                        attempt=args.attempt, attempt_token=args.attempt_token)
+                        attempt=args.attempt, attempt_token=args.attempt_token,
+                        whole_hero_asset_id=getattr(args, "whole_hero_asset_id", None))
     status = result["status"]
     code = 0 if status in ("STATIC_ONLY", "RENDER_PASS") else (1 if status in ("NO_CANDIDATE", "FAILED") else 3)
     return result, code
@@ -886,6 +927,16 @@ def _emit(result):
         print(_json_bytes(result).decode("utf-8"), end="")
 
 
+def _add_whole_hero_option(parser):
+    parser.add_argument("--whole-hero-asset-id",
+                        help="exact controller-approved whole-image hero ID, if bound by the frame")
+
+
+def _add_requirements_options(parser):
+    parser.add_argument("--requirements", help="exact local owner/common requirements JSON")
+    _add_whole_hero_option(parser)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m dmh",
         description="Plan, build and check bounded local static formula pages.")
@@ -894,6 +945,7 @@ def main(argv=None) -> int:
     planning.add_argument("brief")
     planning.add_argument("--catalog")
     planning.add_argument("--font-pack-root", help="absolute local root for the opted-in pack only")
+    _add_requirements_options(planning)
     palette = subs.add_parser("palette", help="optional local art palette report; available=0, unavailable=3")
     palette.add_argument("brief")
     palette.add_argument("--assets", help="explicit local pack root for the declared art only")
@@ -917,11 +969,13 @@ def main(argv=None) -> int:
     freeze.add_argument("--eligible", nargs="+", metavar="ID", help="offer these exact plan IDs only")
     freeze.add_argument("--font-pack-root", help="absolute local root for the opted-in pack only")
     freeze.add_argument("--palette-selection", help="controller-only approved selection+report JSON receipt")
+    _add_requirements_options(freeze)
     resolve = subs.add_parser("resolve", help="resolve one raw response against a trusted local frozen frame")
     resolve.add_argument("brief")
     resolve.add_argument("frame")
     resolve.add_argument("raw_response")
     resolve.add_argument("--recipe-out", required=True, help="fresh recipe file; no fallback or repair")
+    _add_requirements_options(resolve)
     evaluate = subs.add_parser("evaluate", help="common static semantics only: pass=0, failed/refused=1, parse/I/O=2, unknown=3")
     evaluate.add_argument("brief")
     evaluate.add_argument("requirements")
@@ -951,12 +1005,14 @@ def main(argv=None) -> int:
     repair_start.add_argument("--mode", choices=("static_only", "supported_render"), default="static_only",
                               help="native observation is held in this local repair stage")
     repair_start.add_argument("--max-attempts", type=int, choices=(1, 2), default=2)
+    _add_whole_hero_option(repair_start)
     repair_step = subs.add_parser("repair-step", help="consume one local response in a current private run")
     repair_step.add_argument("run")
     repair_step.add_argument("raw_response")
     repair_step.add_argument("--run-id", required=True)
     repair_step.add_argument("--attempt", required=True, type=int, choices=(1, 2))
     repair_step.add_argument("--attempt-token", required=True)
+    _add_whole_hero_option(repair_step)
     args = parser.parse_args(argv)
     try:
         commands = {"plan": _plan, "palette": _palette, "build": _build, "check": _check, "freeze": _freeze,

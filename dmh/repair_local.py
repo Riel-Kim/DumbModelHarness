@@ -79,14 +79,15 @@ def _paths(brief, frame, requirements, asset_root, font_root):
     return paths
 
 
-def _read_bound_inputs(paths):
+def _read_bound_inputs(paths, *, whole_hero_asset_id=None):
     (b, f, q), verify = cli._read_inputs(((paths["brief"], cli.MAX_JSON),
         (paths["frame"], cli._FRAME_LIMIT), (paths["requirements"], cli.MAX_JSON)))
     brief = validate_brief(cli._strict_json(b))
     frame = cli._decode_frame(f)
-    requirements = cli._strict_json(q)
+    requirements = cli._requirement_data(q)
     try:
-        normalized, plan, _ = choice._checked_frame(brief, frame)
+        normalized, plan, _ = choice._checked_frame(
+            brief, frame, **repair._frame_options(frame, requirements, whole_hero_asset_id))
     except (KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise ContractError("repair-local: malformed frozen frame") from exc
     if _catalog_hash() != frame.catalog_sha256:
@@ -96,10 +97,11 @@ def _read_bound_inputs(paths):
     }, verify
 
 
-def _preflight(brief, frame, requirements, plan):
+def _preflight(brief, frame, requirements, plan, *, whole_hero_asset_id=None):
     used = {}
     for card in plan["choices"]:
-        recipe = choice.resolve_choice(brief, frame, _wire({"choice_id": card["id"]}))
+        recipe = choice.resolve_choice(brief, frame, _wire({"choice_id": card["id"]}),
+                                       **repair._frame_options(frame, requirements, whole_hero_asset_id))
         html, _, own = cli._canonical(brief, recipe)
         common = semantic_check(brief, html, requirements)
         if own.get("static_status") != "pass" or common.get("static_status") != "pass":
@@ -151,26 +153,31 @@ def _check_location(run, paths):
 
 
 def start_local(brief_file, frame_file, requirements_file, run_dir, *,
-                asset_root=None, font_pack_root=None, mode="static_only", max_attempts=2):
+                asset_root=None, font_pack_root=None, mode="static_only", max_attempts=2,
+                whole_hero_asset_id=None):
     """Prequalify frozen choices, then publish a fresh immutable run header."""
     if mode not in ("static_only", "supported_render") or type(max_attempts) is not int or max_attempts not in (1, 2):
         raise ContractError("repair-local: invalid mode or attempt limit")
     run = cli._output_target(run_dir)
     paths = _paths(brief_file, frame_file, requirements_file, asset_root, font_pack_root)
     _check_location(run, paths)
-    brief, frame, requirements, plan, raw_pins, verify = _read_bound_inputs(paths)
-    used = _preflight(brief, frame, requirements, plan)
+    brief, frame, requirements, plan, raw_pins, verify = _read_bound_inputs(
+        paths, whole_hero_asset_id=whole_hero_asset_id)
+    used = _preflight(brief, frame, requirements, plan, whole_hero_asset_id=whole_hero_asset_id)
     if used and asset_root is None:
         raise ContractError("repair-local: offered media requires an explicit asset pack root")
     deps = _dependencies(brief, paths, used)
     seal = _seal(raw_pins, deps)
-    state = repair.start_run(brief, frame, requirements, seal, mode=mode, max_attempts=max_attempts)
+    state = repair.start_run(brief, frame, requirements, seal, mode=mode, max_attempts=max_attempts,
+                             whole_hero_asset_id=whole_hero_asset_id)
     tools = _tool_identity()
     header = {"schema": _RUN, "directory": str(run), "nonce": secrets.token_hex(16),
               "paths": paths, "raw_pins": raw_pins, "dependencies": deps,
               "tool_sha256": tools, "catalog_sha256": frame.catalog_sha256,
               "pure_run_id": state.run.id, "mode": state.run.mode,
               "max_attempts": state.run.max_attempts}
+    if whole_hero_asset_id is not None:
+        header["whole_hero_asset_id"] = whole_hero_asset_id
     run_id = _digest(header)
     header["id"] = run_id
 
@@ -189,12 +196,18 @@ def start_local(brief_file, frame_file, requirements_file, run_dir, *,
             "attempt_token": _token(run_id, 1), "frame_identity_sha256": frame.identity_sha256}
 
 
-def _open_run(run_dir, run_id):
+def _open_run(run_dir, run_id, *, whole_hero_asset_id=None):
     run = _directory(run_dir)
     header_raw, header = _json_file(run / "run.json", cli.MAX_JSON)
-    _fields(header, {"schema", "directory", "nonce", "paths", "raw_pins", "dependencies",
-                     "tool_sha256", "catalog_sha256", "pure_run_id", "mode", "max_attempts", "id"},
-            "run header")
+    keys = {"schema", "directory", "nonce", "paths", "raw_pins", "dependencies",
+            "tool_sha256", "catalog_sha256", "pure_run_id", "mode", "max_attempts", "id"}
+    if whole_hero_asset_id is not None:
+        if type(whole_hero_asset_id) is not str:
+            raise ContractError("repair-local: expected exact whole-hero asset ID")
+        keys.add("whole_hero_asset_id")
+    _fields(header, keys, "run header/whole hero context")
+    if header.get("whole_hero_asset_id") != whole_hero_asset_id:
+        raise ContractError("repair-local: changed explicit whole-hero asset ID")
     if (header["schema"] != _RUN or header["directory"] != str(run)
             or header["id"] != run_id
             or _digest({k: v for k, v in header.items() if k != "id"}) != run_id):
@@ -208,7 +221,8 @@ def _open_run(run_dir, run_id):
     _check_location(run, paths)
     if _tool_identity() != header["tool_sha256"]:
         raise ContractError("repair-local: current tool source differs from start")
-    brief, frame, requirements, _, raw_pins, verify = _read_bound_inputs(paths)
+    brief, frame, requirements, _, raw_pins, verify = _read_bound_inputs(
+        paths, whole_hero_asset_id=whole_hero_asset_id)
     if raw_pins != header["raw_pins"] or frame.catalog_sha256 != header["catalog_sha256"]:
         raise ContractError("repair-local: original inputs changed")
     used = _bound_used(brief, header["dependencies"])
@@ -217,7 +231,7 @@ def _open_run(run_dir, run_id):
         raise ContractError("repair-local: original media/font bytes changed")
     seal = _seal(raw_pins, deps)
     state = repair.start_run(brief, frame, requirements, seal, mode=header["mode"],
-                             max_attempts=header["max_attempts"])
+                             max_attempts=header["max_attempts"], whole_hero_asset_id=whole_hero_asset_id)
     if state.run.id != header["pure_run_id"]:
         raise ContractError("repair-local: stale pure run identity")
 
@@ -273,10 +287,12 @@ def _prior_retry(run, header, brief, frame, requirements, seal, state):
         raise ContractError("repair-local: prior attempt directory differs")
     response = cli._read_regular(prior / "response.bin", choice.MAX_SUBMISSION_BYTES)
     feedback = cli._read_regular(prior / "feedback.json", repair.MAX_FEEDBACK_BYTES)
-    pending = repair.prepare_attempt(state, brief, frame, requirements, seal, response)
+    pending = repair.prepare_attempt(state, brief, frame, requirements, seal, response,
+                                     whole_hero_asset_id=header.get("whole_hero_asset_id"))
     if pending.pending.state != "response_refused":
         raise ContractError("repair-local: prior refusal does not reconstruct")
-    finished = repair.finish_attempt(pending, brief, frame, requirements, seal)
+    finished = repair.finish_attempt(pending, brief, frame, requirements, seal,
+                                     whole_hero_asset_id=header.get("whole_hero_asset_id"))
     expected = _record(finished, header["id"], 1, None, None, "captured", None)
     if finished.status != "RETRY_READY" or finished.feedback != feedback or _wire(expected) != result_raw:
         raise ContractError("repair-local: changed first attempt receipt or feedback")
@@ -376,9 +392,11 @@ def _observe(slot, header, brief, pending, recipe_path, checks):
         return repair.Observation(pending.id, blocker=blocker), None
 
 
-def step_local(run_dir, raw_response_file, *, run_id, attempt, attempt_token):
+def step_local(run_dir, raw_response_file, *, run_id, attempt, attempt_token,
+               whole_hero_asset_id=None):
     """Consume one current authorized local response, with an exclusive slot."""
-    run, header, brief, frame, requirements, seal, state, verify = _open_run(run_dir, run_id)
+    run, header, brief, frame, requirements, seal, state, verify = _open_run(
+        run_dir, run_id, whole_hero_asset_id=whole_hero_asset_id)
     if type(attempt) is not int or not 1 <= attempt <= header["max_attempts"]:
         raise ContractError("repair-local: invalid attempt ordinal")
     raw_path = cli._local_path(raw_response_file)
@@ -414,7 +432,8 @@ def step_local(run_dir, raw_response_file, *, run_id, attempt, attempt_token):
         put("response.bin", raw, choice.MAX_SUBMISSION_BYTES)
     capture = "captured" if raw is not None else "unavailable_or_over_cap"
     pending_state = repair.prepare_attempt(state, brief, frame, requirements, seal, raw,
-                                            prior_feedback_sha256=prior_feedback)
+                                            prior_feedback_sha256=prior_feedback,
+                                           whole_hero_asset_id=whole_hero_asset_id)
     pending = pending_state.pending
     observation = verify_candidate = checks_sha = None
     if pending.state == "ready":
@@ -429,7 +448,8 @@ def step_local(run_dir, raw_response_file, *, run_id, attempt, attempt_token):
     # successful marker or actor retry is emitted from changed custody.
     verify()
     verify_prior()
-    final = repair.finish_attempt(pending_state, brief, frame, requirements, seal, observation)
+    final = repair.finish_attempt(pending_state, brief, frame, requirements, seal, observation,
+                                  whole_hero_asset_id=whole_hero_asset_id)
     if final.feedback is not None:
         if pending.state != "response_refused":
             raise ContractError("repair-local: held native route cannot produce layout retry feedback")

@@ -2,13 +2,16 @@
 
 Use Python 3.11+ from the repository root. The compiler takes only approved copy, local raster metadata and a typed recipe. No model API or browser is necessary for these static steps.
 
-1. Prepare a brief using the example schema and freeze eligible plan IDs. The controller must determine which choices respect actual required media and other owner constraints; the catalog alone does not infer requirements from prose.
+1. Prepare an approved brief (optionally with [intake](intake.md)) and explicit common requirements. Preview the requirement-aware plan and freeze the exact eligible choices.
 
    ```sh
-   python -m dmh freeze examples/reading-guide.brief.json --frame-out frame.json > actor-packet.json
+   python -m dmh plan examples/reading-guide.brief.json --requirements examples/reading-guide.requirements.json
+   python -m dmh freeze examples/reading-guide.brief.json --requirements examples/reading-guide.requirements.json --frame-out frame.json > actor-packet.json
    ```
 
-   Give the actor the same approved brief and the packet, **not** the controller frame. Preserve the frame locally and use a new frame path each time. The actor returns a single JSON object, for example for this brief's first offered choice:
+   The planner checks compiled defaults against production and common static gates before the five-choice cap. No compatible choice means `plan` exits 3 and requirement-aware `freeze` refuses without creating a frame. Further restrict the offered IDs with `--eligible` if needed. Requirements are not inferred from prose; omitting `--requirements` retains the ordinary legacy plan/freeze route.
+
+   Give the actor the same approved brief, applicable requirement facts and the packet, **not** the controller frame. Preserve the frame locally and use a new frame path each time. The actor returns a single JSON object, for example for this brief's first offered choice:
 
    ```json
    {"choice_id":"p1","overrides":{}}
@@ -17,14 +20,16 @@ Use Python 3.11+ from the repository root. The compiler takes only approved copy
 2. Save that exact response as `response.json` and resolve it, then build a fresh output:
 
    ```sh
-   python -m dmh resolve examples/reading-guide.brief.json frame.json response.json --recipe-out selected.json
+   python -m dmh resolve examples/reading-guide.brief.json frame.json response.json --requirements examples/reading-guide.requirements.json --recipe-out selected.json
    python -m dmh build examples/reading-guide.brief.json selected.json --out candidate
    python -m dmh evaluate examples/reading-guide.brief.json examples/reading-guide.requirements.json candidate/index.html
    ```
 
    If the owner explicitly sets `constraints.allow_ornament` to true, compatible plans may offer a decorative hero (independent of raster permission). Use the packet's offered semantic ornament knobs only: form fold/weave, relief contour/layered, repeats 3–5; all artwork is compiler-owned, with no raw geometry, added claims or external assets. A text-only brief without this opt-in follows the existing choices.
 
-   The optional overrides are limited to the packet's typed domains; all other fields are locked. A response is resolved afresh against the original choice, not cumulatively. Refusal leaves the destination uncreated. The common evaluator checks supplied semantic roles and bounded static markup without consulting the recipe. An exit code of 0 is static acceptance only (1 = failed or refused (including invalid brief/requirements), 2 = parse / I/O, 3 = unknown or review required). It is not an HTML sanitizer, a runtime execution admission, or a proof of visibility, accessibility or visual quality. Inspect an actual render separately.
+   Resolve with the same canonical requirements used to freeze: changed or omitted requirements refuse a bound frame. The optional overrides are limited to the packet's typed domains; all other fields are locked. Requirement-aware resolution rechecks the compiled result after overrides. A response is resolved afresh against the original choice, not cumulatively. Refusal leaves the destination uncreated. The common evaluator checks supplied semantic roles and bounded static markup without consulting the recipe. An exit code of 0 is static acceptance only (1 = failed or refused (including invalid brief/requirements), 2 = parse / I/O, 3 = unknown or review required). It is not an HTML sanitizer, a runtime execution admission, or a proof of visibility, accessibility or visual quality. Inspect an actual render separately.
+
+   When the owner separately requires one exact whole hero image, pass `--whole-hero-asset-id ID` with `--requirements` to plan/freeze and repeat it at resolve. The common requirement's `media.hero.required` must contain exactly that declared image ID with meaningful supplied alt text; optional-only media does not qualify. Only the existing image variants of axis stack, split and intro panorama can satisfy this static contain policy. Bounded overrides can vary its offered layout parameters, not the locked layout, source identity or fit policy. This does not verify actual visibility, retention or rendered quality.
 
 3. For an existing, explicitly authorized UTF-8 static HTML file, mark a single replaceable region in the body or a simple, explicitly balanced div/section container, not inside an existing main using these exact comments:
    
