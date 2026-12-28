@@ -805,6 +805,60 @@ def _stage_region(args):
             "rendered": "UNOBSERVED", "verified_delivery": False}, 0
 
 
+def _intake(args):
+    """Explicit caller-supplied intake; no discovery or model-generated copy."""
+    from dataclasses import asdict
+    from .intake import IntakeBinding, inspect_intake
+
+    supplied = [("partial", args.partial)]
+    supplied += [(key, path) for key, path in (
+        ("requirements", args.requirements), ("asset_identities", args.asset_identities),
+        ("approval", args.approval)) if path is not None]
+    raw, verify = _read_inputs(tuple((path, MAX_JSON) for _, path in supplied))
+    inputs = {key: _strict_json(data) for (key, _), data in zip(supplied, raw)}
+    for key, value in inputs.items():
+        kind = list if key == "asset_identities" else dict
+        if type(value) is not kind:
+            raise ContractError("intake: wrong supplied JSON type for " + key)
+    approval = None
+    if "approval" in inputs:
+        value = inputs["approval"]
+        required = {"brief_sha256", "requirements_sha256", "asset_identities_sha256",
+                    "context_sha256", "identity_sha256"}
+        if set(value) != required:
+            raise ContractError("intake: approval must be the exact approved binding object")
+        for key, digest in value.items():
+            if digest is None and key in {"requirements_sha256", "context_sha256"}:
+                continue
+            if type(digest) is not str or len(digest) != 64 or any(
+                    ch not in "0123456789abcdef" for ch in digest):
+                raise ContractError("intake: malformed approval digest")
+        approval = IntakeBinding(**value)
+    result = inspect_intake(inputs["partial"], origin=args.origin,
+                            requirements=inputs.get("requirements"),
+                            asset_identities=inputs.get("asset_identities"),
+                            context_sha256=args.context_sha256, approval=approval)
+    output_sha = None
+    if result.status == "ready" and args.brief_out is not None:
+        candidate = canonical_bytes(result.brief)
+        if result.binding is None or _sha(candidate) != result.binding.brief_sha256:
+            raise ContractError("intake: ready brief differs from its binding")
+        _publish_file(args.brief_out, candidate, verify)
+        output_sha = _sha(candidate)
+    else:
+        verify()
+    receipt = asdict(result)
+    receipt.update(
+        origin=args.origin,
+        input_sha256={key: _sha(data) for (key, _), data in zip(supplied, raw)},
+        brief_file_created=output_sha is not None, brief_file_sha256=output_sha,
+        approval_authenticated="UNOBSERVED", asset_files="UNOBSERVED",
+        rendered="UNOBSERVED", verified_delivery=False,
+    )
+    return receipt, (0 if result.status == "ready" else
+                     1 if result.status == "refused" else 3)
+
+
 def _repair_start(args):
     from .repair_local import start_local
     return start_local(args.brief, args.frame, args.requirements, args.run_dir,
@@ -878,6 +932,15 @@ def main(argv=None) -> int:
     stage.add_argument("--source", required=True)
     stage.add_argument("--expected-source-sha256", required=True)
     stage.add_argument("--candidate-out", required=True, help="fresh candidate file; no assets copied")
+    intake = subs.add_parser("intake", help="inspect supplied owner data; ready=0, refused=1, pending=3")
+    intake.add_argument("partial", help="bounded local partial brief JSON")
+    intake.add_argument("--origin", required=True, choices=("owner", "proposal"),
+                        help="controller-declared origin; not authenticated by DMH")
+    intake.add_argument("--requirements", help="explicit local common requirements JSON")
+    intake.add_argument("--asset-identities", help="controller-supplied logical identity array; no file discovery")
+    intake.add_argument("--context-sha256", help="controller-supplied context digest")
+    intake.add_argument("--approval", help="separately approved exact binding object JSON")
+    intake.add_argument("--brief-out", help="optional fresh canonical brief file, ready only")
     repair_start = subs.add_parser("repair-start", help="prequalify a fresh private local run, no model or source apply")
     repair_start.add_argument("brief")
     repair_start.add_argument("frame")
@@ -897,7 +960,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         commands = {"plan": _plan, "palette": _palette, "build": _build, "check": _check, "freeze": _freeze,
-                    "resolve": _resolve, "evaluate": _evaluate, "stage-region": _stage_region,
+                    "resolve": _resolve, "evaluate": _evaluate, "stage-region": _stage_region, "intake": _intake,
                     "repair-start": _repair_start, "repair-step": _repair_step}
         result, code = commands[args.command](args)
         _emit(result)
