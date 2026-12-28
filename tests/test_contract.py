@@ -727,6 +727,147 @@ class OrnamentContractTests(unittest.TestCase):
 
 
 
+
+class FontPackContractTests(unittest.TestCase):
+    @staticmethod
+    def _inputs():
+        b, r = brief_fixture(), recipe_fixture()
+        b["locale"] = "en"
+        b["subject"] = "Independent paper material study"
+        # These non-rendered fields deliberately remain Korean. License text
+        # and path metadata are not assigned display roles by the compiler.
+        b["copy"] = {"headline": "Small paper, new possibilities",
+                     "lead": "See the collection — start with one sheet.",
+                     "adjacent_heading": "Materials and examples",
+                     "adjacent_lead": "Original notes only."}
+        for i, action in enumerate(b["actions"]):
+            action["label"] = ("Read the notes", "Back to top")[i]
+        for i, item in enumerate(b["evidence"]):
+            item.update(title=f"Paper sample {i + 1}", body="An independent example.")
+        for item in b["assets"]:
+            item["alt"] = "Original paper surface"
+        b["constraints"]["font_pack"] = "en_fraunces_dm"
+        r["theme"]["font_pair"] = "en_fraunces_dm"
+        return b, r
+
+    def test_font_pair_explicit_fixed_no_mutation_or_other_layout_changes(self):
+        b, r = self._inputs()
+        before = copy.deepcopy((b, r))
+        out = validate_brief(b)
+        self.assertEqual(out["constraints"]["font_pack"], "en_fraunces_dm")
+        self.assertEqual(out["goal"], b["goal"])
+        self.assertEqual(out["audience"], b["audience"])
+        self.assertEqual(out["copy"], b["copy"])
+        self.assertEqual(out["assets"], b["assets"])
+        result = validate_recipe(r, b)
+        self.assertEqual(result["theme"]["font_pair"], "en_fraunces_dm")
+        self.assertEqual(validate_recipe(result, out), result)
+        self.assertEqual((b, r), before)
+        no_pack = copy.deepcopy(b)
+        no_pack["constraints"].pop("font_pack")
+        prior = copy.deepcopy(r)
+        prior["theme"]["font_pair"] = "system_editorial"
+        expected = validate_recipe(prior, no_pack)
+        expected["theme"]["font_pair"] = "en_fraunces_dm"
+        self.assertEqual(result, expected)
+        for pair in ("system_sans", "system_editorial", "", "another", None, False):
+            r["theme"]["font_pair"] = pair
+            with self.subTest(pair=pair), self.assertRaisesRegex(ContractError, "recipe.theme.font_pair"):
+                validate_recipe(r, b)
+        r["theme"]["font_pair"] = "en_fraunces_dm"
+        with self.assertRaisesRegex(ContractError, "recipe.theme.font_pair"):
+            validate_recipe(r, no_pack)
+
+    def test_font_pack_only_exact_id_and_english_locale(self):
+        b, _ = self._inputs()
+        for value in (True, False, None, "", 1, "Fraunces", "EN_fraunces_dm",
+                      "other_font", "fonts/fraunces/Fraunces_700Bold.ttf", [], {}):
+            b["constraints"]["font_pack"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ContractError, "brief.constraints.font_pack"):
+                validate_brief(b)
+        b["constraints"]["font_pack"] = "en_fraunces_dm"
+        b["locale"] = "ko"
+        with self.assertRaisesRegex(ContractError, "English brief"):
+            validate_brief(b)
+
+    def test_all_renderable_text_roles_gate_missing_and_unmeasured_chars(self):
+        fields = [("subject", None, None)] + [
+            ("copy", None, k) for k in ("headline", "lead", "adjacent_heading", "adjacent_lead")
+        ] + [
+            ("actions", 1, "label"), ("evidence", 1, "title"),
+            ("evidence", 1, "body"), ("evidence", 1, "label"),
+            ("assets", 1, "alt"),
+        ]
+        # These probes are stable across the original and broadened measured
+        # cmap intersection; decorative emoji are not currently qualified.
+        for field, index, key in fields:
+            for text, state in (("한글", "known missing"), ("😀", "unmeasured")):
+                b, r = self._inputs()
+                if key is None:
+                    b[field] = text
+                elif index is None:
+                    b[field][key] = text
+                else:
+                    b[field][index][key] = text
+                before = copy.deepcopy(b)
+                with self.subTest(field=field, index=index, key=key, text=text):
+                    with self.assertRaisesRegex(ContractError, "native font pack coverage refused: " + state):
+                        validate_brief(b)
+                    with self.assertRaises(ContractError):
+                        validate_recipe(r, b)
+                    self.assertEqual(before, b)
+                    b["constraints"].pop("font_pack")
+                    r["theme"]["font_pair"] = "system_sans"
+                    self.assertEqual(validate_recipe(r, b)["theme"]["font_pair"], "system_sans")
+
+    def test_pack_coverage_only_measured_roles_not_new_copy_rewrites(self):
+        b, r = self._inputs()
+        b["copy"]["headline"] = "“Good paper” — £12"
+        b["copy"]["lead"] = "First line.\nSecond line\twith space."
+        b["copy"]["adjacent_lead"] = ""
+        b["assets"][0]["alt"] = ""
+        original = copy.deepcopy(b)
+        normalized = validate_brief(b)
+        self.assertEqual(normalized["copy"], original["copy"])
+        self.assertEqual(normalized["assets"], original["assets"])
+        self.assertEqual(validate_recipe(r, normalized)["theme"]["font_pair"], "en_fraunces_dm")
+        # Existing meaningful image alt gate still applies if that file is used.
+        r["hero"].update(layout="split", variant="image", media_id="paper-one")
+        with self.assertRaisesRegex(ContractError, "alternative text"):
+            validate_recipe(r, b)
+
+    def test_font_pack_independent_of_media_and_native_ornament(self):
+        b, r = self._inputs()
+        b["constraints"]["allow_media"] = False
+        b["constraints"]["allow_ornament"] = True
+        r["hero"].update(layout="split", variant="ornament", media_id=None)
+        r["treatments"].append({"id": "semantic_ornament", "target": "hero",
+                                "knobs": {"form": "weave", "relief": "layered", "repeats": 4}})
+        result = validate_recipe(r, b)
+        self.assertEqual(result["theme"]["font_pair"], "en_fraunces_dm")
+        self.assertEqual(result["hero"]["variant"], "ornament")
+        self.assertEqual(result["treatments"][-1]["knobs"]["repeats"], 4)
+        b["constraints"]["allow_ornament"] = False
+        with self.assertRaisesRegex(ContractError, "explicit brief permission"):
+            validate_recipe(r, b)
+        r["hero"].update(layout="split", variant="image", media_id="paper-one")
+        r["treatments"].pop()
+        with self.assertRaisesRegex(ContractError, "media is not permitted"):
+            validate_recipe(r, b)
+        b["constraints"]["allow_media"] = True
+        self.assertEqual(validate_recipe(r, b)["hero"]["media_id"], "paper-one")
+
+    def test_legacy_without_opt_in_keeps_frozen_or_existing_ornament_identity(self):
+        b, r = OrnamentContractTests._inputs()
+        result = validate_brief(b)
+        self.assertNotIn("font_pack", result["constraints"])
+        self.assertEqual(validate_recipe(r, b)["theme"]["font_pair"], "system_editorial")
+        # Explicitly allow original Korean and independent unmeasured symbols
+        # when no local Latin-only font has been requested.
+        b["copy"]["headline"] = "한글 😀"
+        self.assertEqual(validate_brief(b)["copy"]["headline"], "한글 😀")
+
+
 class LoaderTests(unittest.TestCase):
     def test_load_utf8_roundtrip_and_recipe_defaults(self):
         b, r = brief_fixture(), recipe_fixture()

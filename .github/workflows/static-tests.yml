@@ -17,3 +17,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -B -m unittest discover -s tests -v
+        env:
+          DMH_TEST_FONT_PACK_ROOT: ${{ github.workspace }}/font-packs
+          DMH_TEST_KO_FONT_PACK_ROOT: ${{ github.workspace }}/font-packs

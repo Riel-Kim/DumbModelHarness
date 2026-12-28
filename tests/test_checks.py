@@ -238,5 +238,199 @@ class StaticCheckTests(unittest.TestCase):
         self.assertIn("duplicate_evidence", codes(result))
 
 
+class FontStaticCheckTests(unittest.TestCase):
+    @staticmethod
+    def fonted():
+        from dmh.font_pack import PACK_ID
+        b, recipe = inputs()
+        b["locale"] = "en"
+        b["copy"] = {
+            "headline": "Look at the surface",
+            "lead": "Compare the form and color.",
+            "adjacent_heading": "Two independent examples",
+            "adjacent_lead": "Illustrative samples only.",
+        }
+        b["actions"][0]["label"] = "See samples"
+        b["constraints"]["font_pack"] = PACK_ID
+        recipe["theme"]["font_pair"] = PACK_ID
+        return b, recipe
+
+    @staticmethod
+    def artifact(b):
+        from dmh.font_css import font_style_block
+        return page(b).replace("lang='ko'", "lang='en'").replace(
+            "</head>", font_style_block() + "</head>")
+
+    def test_fonted_canonical_head_style_and_static_only_evidence(self):
+        b, r = self.fonted()
+        original = deepcopy((b, r))
+        result = static_check(b, r, self.artifact(b))
+        self.assertEqual(result["static_status"], "pass", result)
+        self.assertEqual(result["font_observation"], {
+            "pack_id": "en_fraunces_dm",
+            "canonical_style": "match",
+            "literal_text_scalars": "measured_codepoints",
+            "font_files": "UNOBSERVED",
+            "browser_loaded": "UNOBSERVED",
+            "browser_glyphs": "UNOBSERVED",
+        })
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+        self.assertEqual((b, r), original)
+
+    def test_fonted_block_identity_count_and_actual_head_location(self):
+        from dmh.font_css import font_style_block
+        b, r = self.fonted()
+        art, block = self.artifact(b), font_style_block()
+        for wrong in (
+            art.replace(block, ""),
+            art.replace(block, block + block),
+            art.replace(block, "").replace("</body>", block + "</body>"),
+            art.replace(block, "<!--" + block + "-->"),
+            art.replace(block, block.replace("<style ", "<STYLE ")),
+            art.replace(block, "<!--" + block + "-->"
+                        + block.replace("<style ", "<STYLE ")),
+            art.replace(block, block.replace('<style ', '<style media="print" ')),
+            art.replace(block, block.replace('data-dmh-font-pack=', 'data-other-pack=')),
+            art.replace(block, block.replace('font-weight:700;', 'font-weight:600;', 1)),
+            art.replace(block, block.replace('fonts/', 'assets/', 1)),
+            art.replace(block, block.rstrip("\n")),
+            art.replace("</head>", "</head><head></head>"),
+        ):
+            with self.subTest(wrong=wrong[:100]):
+                result = static_check(b, r, wrong)
+                self.assertEqual(result["static_status"], "fail")
+                self.assertIn("font_declaration", codes(result))
+                self.assertEqual(result["font_observation"]["canonical_style"], "mismatch")
+
+    def test_fonted_extra_styles_do_not_receive_font_resource_exemption(self):
+        from dmh.font_css import font_face_paths
+        b, r = self.fonted()
+        art = self.artifact(b)
+        snippets = (
+            ('<style>@FONT-FACE{font-family:"Extra";src:local("Example");}</style>',
+             "font_declaration"),
+            ('<style>p{color:\\72 ed}</style>', "font_style_syntax"),
+            ('<style>p{background:url("' + font_face_paths()[0] + '")}</style>',
+             "style_resource"),
+            ('<style>@import "extra.css";</style>', "style_resource"),
+        )
+        for snippet, code in snippets:
+            with self.subTest(code=code):
+                result = static_check(b, r, art.replace("</head>", snippet + "</head>"))
+                self.assertIn(code, codes(result))
+                self.assertEqual(result["static_status"], "fail")
+        # Only the new canonical font block is exempt. Existing approved
+        # production raster CSS resource semantics remain unchanged.
+        safe = art.replace("</head>", '<style>p{background:url("assets/hero.webp")}</style></head>')
+        self.assertEqual(static_check(b, r, safe)["static_status"], "pass")
+
+    def test_fonted_actual_text_coverage_is_literal_not_normalized(self):
+        b, r = self.fonted()
+        art = self.artifact(b)
+        for value in ("가", "☃", "\u2003"):
+            with self.subTest(value=value):
+                actual = art.replace("</section><section id='dmh-adjacent'>",
+                    '<span aria-hidden="true">' + value + "</span></section><section id='dmh-adjacent'>")
+                self.assertIn("font_text_coverage", codes(static_check(b, r, actual)))
+        # A known measured character introduced in present body markup is
+        # not a missing glyph. Existing semantic warnings remain separate.
+        actual = art.replace("</section><section id='dmh-adjacent'>",
+            "<span>é</span></section><section id='dmh-adjacent'>")
+        self.assertEqual(static_check(b, r, actual)["static_status"], "pass")
+
+    def test_default_profile_never_gets_font_exemption_or_new_result_keys(self):
+        b, r = self.fonted()
+        del b["constraints"]["font_pack"]
+        r["theme"]["font_pair"] = "system_sans"
+        result = static_check(b, r, page(b))
+        self.assertEqual(result["static_status"], "pass")
+        self.assertNotIn("font_observation", result)
+        self.assertIn("style_resource", codes(static_check(b, r, self.artifact(b))))
+        existing = page(b).replace("</head>", '<style>p{color:\\72 ed}</style></head>')
+        self.assertEqual(static_check(b, r, existing), result)
+
+
+class KoreanFontStaticCheckTests(unittest.TestCase):
+    @staticmethod
+    def fonted():
+        from dmh.font_pack import KO_PACK_ID
+        b, recipe = inputs()
+        b["constraints"]["font_pack"] = KO_PACK_ID
+        recipe["theme"]["font_pair"] = KO_PACK_ID
+        return b, recipe
+
+    @staticmethod
+    def artifact(b):
+        from dmh.font_css import font_style_block
+        from dmh.font_pack import KO_PACK_ID
+        return page(b).replace("</head>", font_style_block(KO_PACK_ID) + "</head>")
+
+    def test_korean_font_static_exact_selected_manifest_and_unobserved(self):
+        from dmh.font_css import font_style_block
+        from dmh.font_pack import KO_PACK_ID
+        b, r = self.fonted()
+        before = deepcopy((b, r))
+        actual = self.artifact(b)
+        self.assertIn('format("woff2")', font_style_block(KO_PACK_ID))
+        self.assertIn("font-weight:400 1000;", font_style_block(KO_PACK_ID))
+        self.assertIn("fonts/wanted/WantedSansVariable.woff2", actual)
+        result = static_check(b, r, actual)
+        self.assertEqual(result["static_status"], "pass", result)
+        self.assertEqual(result["font_observation"], {
+            "pack_id": KO_PACK_ID,
+            "canonical_style": "match",
+            "literal_text_scalars": "measured_codepoints",
+            "font_files": "UNOBSERVED",
+            "browser_loaded": "UNOBSERVED",
+            "browser_glyphs": "UNOBSERVED",
+        })
+        self.assertEqual((b, r), before)
+        self.assertEqual(result["rendered"], "UNOBSERVED")
+
+    def test_korean_cross_pack_wrong_locale_and_invalid_marker_refused(self):
+        from dmh.font_css import font_style_block
+        from dmh.font_pack import PACK_ID, KO_PACK_ID
+        b, r = self.fonted()
+        art = self.artifact(b)
+        ko, en = font_style_block(KO_PACK_ID), font_style_block(PACK_ID)
+        for wrong in (art.replace(ko, en),
+                      art.replace(ko, ko + en),
+                      art.replace(ko, en.replace(PACK_ID, KO_PACK_ID)),
+                      art.replace(ko, ko.replace("400 1000", "400 700")),
+                      art.replace(ko, ko.replace("woff2", "truetype")),
+                      art.replace(ko, "<!--" + ko + "-->" + ko.replace("<style ", "<STYLE "))):
+            self.assertIn("font_declaration", codes(static_check(b, r, wrong)))
+        for pack, locale in ((KO_PACK_ID, "en"), (PACK_ID, "ko"), ("unknown_pack", "ko")):
+            bad = deepcopy(b)
+            bad["constraints"]["font_pack"] = pack
+            bad["locale"] = locale
+            self.assertIn("contract_invalid", codes(static_check(bad, r, art)))
+
+    def test_korean_extra_font_rule_and_literal_jamo_refused(self):
+        from dmh.font_css import font_face_paths
+        from dmh.font_pack import KO_PACK_ID
+        b, r = self.fonted()
+        art = self.artifact(b)
+        for snippet, code in (
+            ('<style>@font-face{font-family:"Other";src:local("Example");}</style>',
+             "font_declaration"),
+            ('<style>p{background:url("' + font_face_paths(KO_PACK_ID)[0] + '")}</style>',
+             "style_resource"),
+            ('<style>p{color:\\72 ed}</style>', "font_style_syntax"),
+        ):
+            result = static_check(b, r, art.replace("</head>", snippet + "</head>"))
+            self.assertIn(code, codes(result))
+        marker = "</section><section id='dmh-adjacent'>"
+        # The selected Korean manifest covers precomposed Hangul; the
+        # corresponding decomposed Jamo is deliberately not normalized.
+        valid = art.replace(marker, "<span>가</span>" + marker)
+        self.assertEqual(static_check(b, r, valid)["static_status"], "pass")
+        actual = art.replace(marker, "<span>\u1100\u1161</span>" + marker)
+        result = static_check(b, r, actual)
+        self.assertEqual(result["static_status"], "fail")
+        self.assertIn("font_text_coverage", codes(result))
+        self.assertEqual(result["font_observation"]["literal_text_scalars"], "known_missing")
+
+
 if __name__ == "__main__":
     unittest.main()

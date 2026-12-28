@@ -14,7 +14,7 @@ Current slice supports `axis_stack`, `split` and image-only `intro_panorama` her
 
 ## Knobs and guards
 
-A recipe carries region-sensitive numerical settings such as title width, split weight, gap, media aspect, ledger row padding and evidence-grid weight. It also carries a semantic palette and locale-aware typography. Ranges are scoped development proposals, not guaranteed measurements at all widths. Actual content drives height, responsive reflow and word wrapping.
+A recipe carries region-sensitive numerical settings such as title width, split weight, gap, media aspect, ledger row padding and evidence-grid weight. It also carries a semantic palette and locale-aware typography. Optional subject-aware palettes are explicit controller-approved alternatives, and optional font profiles are owner-fixed and byte-pinned, not model font/CSS paths. See [palettes](palettes.md) and [fonts](fonts.md). Ranges are scoped development proposals, not guaranteed measurements at all widths. Actual content drives height, responsive reflow and word wrapping.
 
 Shared review concerns are real text fit, fold and section rhythm, actual authorized media completeness and subject framing, readability/contrast in the composed field, and actual reachable local actions. Hard failures are separate from visual craft warnings. A nominal flat palette contrast check does not certify composite image contrast, accessibility, or elegance.
 

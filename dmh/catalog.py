@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .contract import ContractError, validate_brief, validate_recipe
+from .palette_selection import validate_palette_selection
 
 
 DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "catalog" / "formulas.json"
@@ -185,18 +186,24 @@ def _pick_theme(brief: dict, hero_variant: str) -> dict:
         }
     return {
         "palette": palette,
-        "font_pair": "system_sans" if hero_variant == "image" else "system_editorial",
+        "font_pair": brief["constraints"].get(
+            "font_pack", "system_sans" if hero_variant == "image" else "system_editorial"),
         "density": "calm",
     }
 
 
-def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
+def plan(brief: dict, catalog_path: str | Path | None = None, *,
+         palette_selection: dict | None = None) -> dict:
     """Filter and select at most five distinct ordinary-flow dev candidates.
 
     All supplied action/evidence IDs are retained in their original order.
     No model, network, asset generation or actual browser validation occurs here.
+    A caller's optional preapproved palette selection is data-only; no sampling
+    or approval inference here. Without one, the legacy plan is unchanged.
     """
     brief = validate_brief(brief)
+    if palette_selection is not None:
+        palette_selection = validate_palette_selection(brief, palette_selection)
     catalog = load_catalog(catalog_path)
     output = {
         "schema": "dmh.plan.v1",
@@ -207,6 +214,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
         "choices": [],
         "reasons": [],
     }
+    if palette_selection is not None:
+        output["palette_selection"] = palette_selection
     regions = {
         region: {x["layout"]: x for x in records}
         for region, records in catalog["regions"].items()
@@ -441,6 +450,9 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
             if len(evidence) >= 3:
                 spec = regions["adjacent"][a[0]]["params"]["columns"]
                 ak["columns"] = min(spec["max"], max(spec["min"], 3))
+        theme = _pick_theme(brief, h[1])
+        if palette_selection is not None:
+            theme["palette"] = dict(palette_selection["palettes"][palette_selection["default_id"]])
         recipe = validate_recipe({
             "schema": "dmh.recipe.v1",
             "brief_id": brief["id"],
@@ -454,7 +466,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None) -> dict:
                 "layout": a[0], "variant": a[1],
                 "evidence_ids": [x["id"] for x in evidence], "knobs": ak,
             },
-            "theme": _pick_theme(brief, h[1]),
+            "theme": theme,
             "treatments": valid_treatments(h, a),
         }, brief)
         reason = hero_reason[h] + " " + adjacent_reason[a[0]]

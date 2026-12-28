@@ -13,13 +13,15 @@ import struct
 import sys
 import tempfile
 
+from . import font_pack
 from .catalog import plan
-from .choice import FrozenPlan, MAX_SUBMISSION_BYTES, freeze_plan, resolve_choice
+from .choice import FrozenPlan, MAX_SUBMISSION_BYTES, canonical_bytes, freeze_plan, resolve_choice
 from .checks import static_check
 from .compiler import compile_page
 from .contract import (ContractError, MAX_JSON_BYTES, MAX_PIXELS, load_brief,
                        load_recipe, validate_brief, validate_recipe)
 from .evaluation import semantic_check
+from .font_css import FONT_PREFIX
 from .project import MAX_SOURCE_BYTES, stage_project
 
 MAX_JSON = MAX_JSON_BYTES
@@ -262,6 +264,49 @@ def _read_assets(root: Path, used: dict[str, dict]) -> tuple[dict[str, bytes], l
     return output, identities
 
 
+def _font_payload(brief, root):
+    """Return immutable captured files and a local byte-identity receipt, or no pack."""
+    selected = brief["constraints"].get("font_pack")
+    if selected is None:
+        if root is not None:
+            raise ContractError("--font-pack-root requires an opted-in brief")
+        return {}, None
+    # Select only the declared local manifest and matching locale, before
+    # any root access. No font lookup or fallback. verify_font_pack requires
+    # an absolute root, securely anchored reads and all pinned faces/notices.
+    manifest = font_pack.get_font_pack_manifest(selected)
+    if manifest is None or manifest.pack_id != selected or manifest.locale != brief["locale"]:
+        raise ContractError("local font pack unavailable: unknown_pack_or_wrong_locale")
+    result = font_pack.verify_font_pack(selected, root, locale=brief["locale"])
+    if result.status != "verified_pack_bytes":
+        raise ContractError("local font pack unavailable: " + result.reason)
+    expected = manifest.files
+    if (not expected or len(result.files) != len(expected)
+            or tuple(item.asset for item in result.files) != expected
+            or any(type(item.data) is not bytes or len(item.data) != item.asset.size
+                   or _sha(item.data) != item.asset.sha256 for item in result.files)):
+        raise ContractError("verified font pack did not return the exact complete manifest bytes")
+    files = {FONT_PREFIX + file.asset.path: file.data for file in result.files}
+    if len(files) != len(expected):
+        raise ContractError("verified font pack has duplicate manifest paths")
+    record = {"pack_id": manifest.pack_id, "license_id": manifest.license_id,
+              "files": [{"path": FONT_PREFIX + file.asset.path,
+                         "bytes": file.asset.size, "sha256": file.asset.sha256}
+                        for file in result.files],
+              "verified_pack_bytes": True, "coverage": "measured_codepoints",
+              "browser_loaded": "UNOBSERVED", "browser_glyphs": "UNOBSERVED"}
+    return files, record
+
+
+def _recheck_font_payload(brief, root, captured):
+    if _font_payload(brief, root) != captured:
+        raise ContractError("approved font pack changed during operation")
+
+
+def _output_font_root(brief, directory):
+    return directory / FONT_PREFIX.rstrip("/") if "font_pack" in brief["constraints"] else None
+
+
 def _load_inputs(brief_raw, recipe_raw):
     bp, rp = _local_path(brief_raw), _local_path(recipe_raw)
     bbytes, rbytes = _read_regular(bp, MAX_JSON), _read_regular(rp, MAX_JSON)
@@ -326,7 +371,8 @@ def _write_new(path: Path, data: bytes) -> tuple:
     return token
 
 
-def _publish(stage: Path, out: Path, files: dict[str, bytes], receipt: bytes, verify_sources) -> None:
+def _publish(stage: Path, out: Path, files: dict[str, bytes], receipt: bytes, verify_sources,
+             verify_candidate=None) -> None:
     """Stage first, reserve final directory exclusively; receipt is last.
     Portable no-overwrite, not atomic crash recovery/concurrent-reader isolation.
     """
@@ -350,6 +396,8 @@ def _publish(stage: Path, out: Path, files: dict[str, bytes], receipt: bytes, ve
             if _read_regular(dst, max(MAX_ASSET, MAX_PAGE)) != data:
                 raise ContractError("published artifact readback mismatch")
         verify_sources()
+        if verify_candidate is not None:
+            verify_candidate()
         if _read_regular(stage / "receipt.json", MAX_JSON) != receipt:
             raise ContractError("staged receipt changed")
         receipt_path = out / "receipt.json"
@@ -367,6 +415,8 @@ def _publish(stage: Path, out: Path, files: dict[str, bytes], receipt: bytes, ve
 def _build(args):
     out = _output_target(args.out)
     brief, recipe, originals, verify_inputs = _load_inputs(args.brief, args.recipe)
+    font_capture = _font_payload(brief, args.font_pack_root)
+    font_files, fonts = font_capture
     html, page, check = _canonical(brief, recipe)
     if check.get("static_status") != "pass":
         return {"status": "fail", "stage": "static_check", "static": check,
@@ -375,6 +425,7 @@ def _build(args):
     used = _used_images(brief, html)
     root = _pack_root(args.assets if args.assets is not None else originals[0].parent)
     files, identities = _read_assets(root, used)
+    files.update(font_files)
     files["index.html"] = page
 
     def verify_sources():
@@ -382,6 +433,10 @@ def _build(args):
         again, ids = _read_assets(root, used)
         if ids != identities or any(again[rel] != files[rel] for rel in again):
             raise ContractError("approved local asset bytes changed during build")
+        _recheck_font_payload(brief, args.font_pack_root, font_capture)
+
+    def verify_candidate():
+        _recheck_font_payload(brief, _output_font_root(brief, out), font_capture)
 
     verify_sources()
     record = {"schema": "dmh.build.receipt.v1", "brief_id": brief["id"],
@@ -391,6 +446,9 @@ def _build(args):
               "verified_delivery": False, "source_writes_performed": False,
               "source_comparison": "brief_recipe_and_referenced_assets_equal_before_receipt_publication",
               "asset_validation": "static_container_header_and_declared_dimensions_only"}
+    if fonts is not None:
+        record["fonts"] = fonts
+        record["source_comparison"] = "brief_recipe_referenced_assets_and_fonts_equal_before_receipt_publication"
     receipt = _json_bytes(record)
     with tempfile.TemporaryDirectory(prefix=".dmh-stage-", dir=out.parent) as td:
         stage = Path(td)
@@ -399,11 +457,15 @@ def _build(args):
             dst.parent.mkdir(parents=True, exist_ok=True)
             _write_new(dst, data)
         _write_new(stage / "receipt.json", receipt)
-        _publish(stage, out, files, receipt, verify_sources)
-    return {"status": "static_pass_render_unobserved", "static": check,
-            "output": str(out), "page": record["page"], "assets": identities,
-            "receipt_sha256": _sha(receipt), "rendered": "UNOBSERVED",
-            "verified_delivery": False}, 0
+        _publish(stage, out, files, receipt, verify_sources,
+                 verify_candidate if fonts is not None else None)
+    outcome = {"status": "static_pass_render_unobserved", "static": check,
+               "output": str(out), "page": record["page"], "assets": identities,
+               "receipt_sha256": _sha(receipt), "rendered": "UNOBSERVED",
+               "verified_delivery": False}
+    if fonts is not None:
+        outcome["fonts"] = fonts
+    return outcome, 0
 
 
 def _no_duplicate_keys(pairs):
@@ -415,7 +477,7 @@ def _no_duplicate_keys(pairs):
     return result
 
 
-def _receipt_status(path, brief, originals, page, assets):
+def _receipt_status(path, brief, originals, page, assets, fonts=None):
     rp = path.parent / "receipt.json"
     if not _exists(rp):
         return {"status": "UNOBSERVED", "reason": "no build receipt; canonical-source check only"}
@@ -428,6 +490,10 @@ def _receipt_status(path, brief, originals, page, assets):
             or rec.get("assets") != assets or rec.get("static_status") != "pass"
             or rec.get("rendered") != "UNOBSERVED" or rec.get("verified_delivery") is not False):
         raise ContractError("build receipt does not bind this exact brief/recipe/page/used assets")
+    if ((fonts is None and "fonts" in rec)
+            or (fonts is not None and ("fonts" not in rec
+                or _json_bytes(rec["fonts"]) != _json_bytes(fonts)))):
+        raise ContractError("build receipt does not bind this exact verified font pack")
     return {"status": "PASS", "sha256": _sha(raw), "basis": "local receipt consistency, not signature"}
 
 
@@ -449,7 +515,10 @@ def _check(args):
     used = _used_images(brief, html)
     root = _pack_root(path.parent)
     asset_bytes, assets = _read_assets(root, used)
-    receipt = _receipt_status(path, brief, originals, actual, assets)
+    font_root = _output_font_root(brief, root)
+    font_capture = _font_payload(brief, font_root)
+    fonts = font_capture[1]
+    receipt = _receipt_status(path, brief, originals, actual, assets, fonts)
 
     def verify():
         verify_inputs()
@@ -458,12 +527,18 @@ def _check(args):
         again, ids = _read_assets(root, used)
         if again != asset_bytes or ids != assets:
             raise ContractError("candidate assets changed during check")
-        if _receipt_status(path, brief, originals, actual, assets) != receipt:
+        _recheck_font_payload(brief, font_root, font_capture)
+        if _receipt_status(path, brief, originals, actual, assets, fonts) != receipt:
             raise ContractError("candidate receipt changed during check")
 
     verify()
     runtime = _unobserved("browser disabled by --browser none")
-    if args.browser == "auto":
+    if args.browser == "auto" and fonts is not None:
+        # Do not launch the old raster-only adapter for a new font profile.
+        # A later separately qualified adapter must observe natural loaded
+        # aliases and role weights before browser admission can be enabled.
+        runtime = _unobserved("native font browser qualification not enabled in this stage")
+    elif args.browser == "auto":
         try:
             from .browser import browser_check
         except ImportError:
@@ -486,6 +561,8 @@ def _check(args):
                "receipt": receipt, "browser": runtime, "rendered": runtime.get("rendered", "UNOBSERVED"),
                "render_status": state,
                "human_quality": "UNOBSERVED", "verified_delivery": False}
+    if fonts is not None:
+        outcome["fonts"] = fonts
     return outcome, (0 if state == "PASS" else 1 if state == "FAIL" else 3)
 
 
@@ -493,10 +570,12 @@ def _plan(args):
     path = _local_path(args.brief)
     before = _read_regular(path, MAX_JSON)
     brief = load_brief(path)
+    font_capture = _font_payload(brief, args.font_pack_root)
     catalog_path = None if args.catalog is None else _local_path(args.catalog)
     result = plan(brief, catalog_path=catalog_path)
     if _read_regular(path, MAX_JSON) != before:
         raise ContractError("brief changed during planning")
+    _recheck_font_payload(brief, args.font_pack_root, font_capture)
     return result, 0
 
 
@@ -613,13 +692,77 @@ def _publish_file(raw_path, data, verify):
             _remove_owned(tmp, token)
 
 
+def _palette(args):
+    """Stdout-only optional report; explicit inputs, no default asset discovery."""
+    from .palette import suggest_palettes
+
+    art_args = (args.assets, args.asset_id, args.expected_sha256)
+    if args.theme_roles is not None:
+        if any(x is not None for x in art_args):
+            raise ContractError("palette: explicit owner roles cannot be combined with art sampling options")
+        (b, roles), verify = _read_inputs(((args.brief, MAX_JSON), (args.theme_roles, MAX_JSON)))
+        brief = validate_brief(_strict_json(b))
+        theme = _strict_json(roles)
+        if type(theme) is not dict:
+            raise ContractError("palette: explicit owner roles require a JSON object")
+        result = suggest_palettes(brief, theme_roles=theme)
+    else:
+        if any(x is not None for x in art_args) and not all(x is not None for x in art_args):
+            raise ContractError("palette: art sampling requires explicit --assets, --asset-id and --expected-sha256")
+        (b,), verify = _read_inputs(((args.brief, MAX_JSON),))
+        brief = validate_brief(_strict_json(b))
+        if args.assets is None:
+            # No media lookup: the pure helper reports missing selection or
+            # no permitted media, rather than guessing a colour or path.
+            result = suggest_palettes(brief)
+        else:
+            result = suggest_palettes(brief, asset_root=_local_path(args.assets),
+                                      asset_id=args.asset_id, expected_sha256=args.expected_sha256)
+    verify()
+    # Exact canonical UTF-8 report, distinct from actor packet/delivery.
+    return canonical_bytes(result), (0 if result["status"] in ("available", "explicit_theme") else 3)
+
+
+def _palette_approval(brief, raw):
+    """Read a controller-only report+approval receipt; rebind exact selection."""
+    from .palette_selection import build_palette_selection, validate_palette_selection
+
+    receipt = _strict_json(raw)
+    if (type(receipt) is not dict or set(receipt) != {"schema", "selection", "report"}
+            or receipt["schema"] != "dmh.palette_approval_input.v1"):
+        raise ContractError("palette: invalid controller approval receipt schema or fields")
+    selection = validate_palette_selection(brief, receipt["selection"])
+    if canonical_bytes(selection) != canonical_bytes(receipt["selection"]):
+        raise ContractError("palette: controller approval selection is not normalized")
+    rebuilt = build_palette_selection(brief, receipt["report"], selection["ids"],
+                                       default_id=selection["default_id"])
+    if canonical_bytes(rebuilt) != canonical_bytes(selection):
+        raise ContractError("palette: controller approval selection/report binding mismatch")
+    return rebuilt
+
+
 def _freeze(args):
-    (b,), verify = _read_inputs(((args.brief, MAX_JSON),))
-    frame = freeze_plan(validate_brief(_strict_json(b)), eligible_choice_ids=args.eligible)
+    if args.palette_selection is None:
+        (b,), verify = _read_inputs(((args.brief, MAX_JSON),))
+        approval_raw = None
+    else:
+        (b, approval_raw), verify = _read_inputs(((args.brief, MAX_JSON),
+                                                  (args.palette_selection, MAX_JSON)))
+    brief = validate_brief(_strict_json(b))
+    font_capture = _font_payload(brief, args.font_pack_root)
+    if approval_raw is None:
+        frame = freeze_plan(brief, eligible_choice_ids=args.eligible)
+    else:
+        selection = _palette_approval(brief, approval_raw)
+        frame = freeze_plan(brief, eligible_choice_ids=args.eligible, palette_selection=selection)
+
+    def verify_all():
+        verify()
+        _recheck_font_payload(brief, args.font_pack_root, font_capture)
     encoded = _encode_frame(frame)
     if len(encoded) > _FRAME_LIMIT:
         raise ContractError("controller frame exceeds transport limit")
-    _publish_file(args.frame_out, encoded, verify)
+    _publish_file(args.frame_out, encoded, verify_all)
     # Exact canonical packet bytes without a platform newline; send the brief separately.
     return frame.packet_bytes, 0
 
@@ -652,6 +795,8 @@ def _stage_region(args):
                                       (args.source, MAX_SOURCE_BYTES)))
     brief = validate_brief(_strict_json(b))
     recipe = validate_recipe(_strict_json(r), brief)
+    if "font_pack" in brief["constraints"]:
+        raise ContractError("marker staging does not support native font packs")
     staged = stage_project(s, expected_source_sha256=args.expected_source_sha256,
                            brief=brief, recipe=recipe)
     _publish_file(args.candidate_out, staged.candidate, verify)
@@ -678,11 +823,19 @@ def main(argv=None) -> int:
     planning = subs.add_parser("plan", help="show compatible formula choices, no output writes")
     planning.add_argument("brief")
     planning.add_argument("--catalog")
+    planning.add_argument("--font-pack-root", help="absolute local root for the opted-in pack only")
+    palette = subs.add_parser("palette", help="optional local art palette report; available=0, unavailable=3")
+    palette.add_argument("brief")
+    palette.add_argument("--assets", help="explicit local pack root for the declared art only")
+    palette.add_argument("--asset-id", help="one declared brief asset ID")
+    palette.add_argument("--expected-sha256", help="explicit expected raster SHA-256")
+    palette.add_argument("--theme-roles", help="explicit complete local owner palette JSON; no art sampling")
     build = subs.add_parser("build", help="write a fresh static candidate; does not verify rendering")
     build.add_argument("brief")
     build.add_argument("recipe")
     build.add_argument("--out", required=True)
     build.add_argument("--assets", help="local pack root containing assets/; defaults to brief parent")
+    build.add_argument("--font-pack-root", help="absolute local root for the opted-in pack only")
     check = subs.add_parser("check", help="verify canonical artifact and optional supported browser status")
     check.add_argument("brief")
     check.add_argument("recipe")
@@ -692,6 +845,8 @@ def main(argv=None) -> int:
     freeze.add_argument("brief", help="shared brief; supply the actor this separately")
     freeze.add_argument("--frame-out", required=True, help="fresh controller-only file (never send to actor)")
     freeze.add_argument("--eligible", nargs="+", metavar="ID", help="offer these exact plan IDs only")
+    freeze.add_argument("--font-pack-root", help="absolute local root for the opted-in pack only")
+    freeze.add_argument("--palette-selection", help="controller-only approved selection+report JSON receipt")
     resolve = subs.add_parser("resolve", help="resolve one raw response against a trusted local frozen frame")
     resolve.add_argument("brief")
     resolve.add_argument("frame")
@@ -709,7 +864,7 @@ def main(argv=None) -> int:
     stage.add_argument("--candidate-out", required=True, help="fresh candidate file; no assets copied")
     args = parser.parse_args(argv)
     try:
-        commands = {"plan": _plan, "build": _build, "check": _check, "freeze": _freeze,
+        commands = {"plan": _plan, "palette": _palette, "build": _build, "check": _check, "freeze": _freeze,
                     "resolve": _resolve, "evaluate": _evaluate, "stage-region": _stage_region}
         result, code = commands[args.command](args)
         _emit(result)

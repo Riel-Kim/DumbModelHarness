@@ -12,6 +12,8 @@ from html.parser import HTMLParser
 import re
 
 from .contract import ContractError, validate_brief, validate_recipe
+from .font_css import FONT_STYLE_ATTRIBUTE, font_style_block, font_style_text
+from .font_pack import font_pack_coverage, get_font_pack_manifest
 
 _MAX_HTML = 1024 * 1024
 _MAX_NODES = 12000
@@ -97,6 +99,7 @@ class _Page(HTMLParser):
         self.stack = [self.root]
         self.nodes = []
         self.duplicate_attributes = False
+        self.font_marked = []
 
     def _start(self, tag, attrs, closed):
         if len(self.nodes) >= _MAX_NODES:
@@ -117,6 +120,8 @@ class _Page(HTMLParser):
             self.duplicate_attributes = True
         node = _Node(tag, dict(attrs), self.stack[-1], len(self.nodes))
         self.nodes.append(node)
+        if FONT_STYLE_ATTRIBUTE in node.attrs:
+            self.font_marked.append((node, self.getpos()))
         self.stack[-1].add(node)
         if not closed and tag not in _VOID:
             self.stack.append(node)
@@ -135,6 +140,95 @@ class _Page(HTMLParser):
 
     def handle_data(self, data):
         self.stack[-1].parts.append(data)
+
+
+
+def _font_observation(brief):
+    """Optional profile evidence only; never attest loading or rendering."""
+    selected = brief["constraints"].get("font_pack")
+    if selected is None:
+        return None
+    manifest = get_font_pack_manifest(selected)
+    if manifest is None or manifest.locale != brief["locale"]:
+        raise ContractError("font observation requires the selected locale-matching manifest")
+    return {
+        "pack_id": manifest.pack_id,
+        "canonical_style": "UNOBSERVED",
+        "literal_text_scalars": "UNOBSERVED",
+        "font_files": "UNOBSERVED",
+        "browser_loaded": "UNOBSERVED",
+        "browser_glyphs": "UNOBSERVED",
+    }
+
+
+def _font_profile(page, html, observation, errors):
+    """Admit only the exact dedicated canonical declaration, not other CSS.
+
+    The location is bound to the parser's observed start position so a
+    matching literal in an HTML comment cannot authorize another element.
+    This bounded markup/syntax check is not browser CSS parsing or a sanitizer.
+    """
+    if observation is None:
+        return None
+    pack_id = observation["pack_id"]
+    heads = [n for n in page.nodes if n.tag == "head"]
+    marked = page.font_marked
+    valid = len(marked) == 1 and len(heads) == 1
+    node = None
+    if valid:
+        node, (line, column) = marked[0]
+        head = heads[0]
+        valid = (
+            node.tag == "style" and node.parent is head
+            and head.parent is not None and head.parent.tag == "html"
+            and head.parent.parent is page.root
+            and node.attrs == {FONT_STYLE_ATTRIBUTE: pack_id}
+            and not node.children
+            and "".join(node.parts) == font_style_text(pack_id)
+        )
+        if valid:
+            # HTMLParser line numbers count LF, not other Unicode line breaks.
+            tail = html.split("\n", line - 1)
+            offset = len(html) - len(tail[-1]) + column
+            valid = len(tail) == line and html.startswith(font_style_block(pack_id), offset)
+    observation["canonical_style"] = "match" if valid else "mismatch"
+    if not valid:
+        errors.append(_issue("font_declaration",
+            "opt-in font pack requires exactly one canonical dedicated style in head"))
+
+    # Check literal actual page text, not normalized semantic comparison text.
+    # An absent optional label in requirements is not used here. Include
+    # aria-hidden body markup because aria-hidden alone does not prevent paint.
+    # Head/title, style and other non-content text do not use body typography.
+    state = "measured_codepoints"
+    stack = [page.root]
+    while stack:
+        item = stack.pop()
+        if item.tag in _NONCONTENT:
+            continue
+        for part in item.parts:
+            if isinstance(part, str):
+                coverage = font_pack_coverage(pack_id, part)
+                if coverage == "known_missing":
+                    state = coverage
+                elif coverage != "measured_codepoints" and state != "known_missing":
+                    state = "unmeasured"
+        stack.extend(item.children)
+    observation["literal_text_scalars"] = state
+    if state != "measured_codepoints":
+        errors.append(_issue("font_text_coverage",
+            "actual literal page text falls outside the measured common cmap"))
+    return node if valid else None
+
+
+def _font_extra_style(style, errors, role="page"):
+    """Extra syntax bounds for this opt-in profile, not a CSS security parser."""
+    if "\\" in style:
+        errors.append(_issue("font_style_syntax",
+            "CSS escapes outside the canonical font declaration are unsupported", role))
+    if re.search(r"@font-face\b", style, re.I):
+        errors.append(_issue("font_declaration",
+            "additional font-face rules are outside the opt-in font profile", role))
 
 
 def _walk(node, include_self=True):
@@ -300,12 +394,12 @@ def _contrast(recipe, errors):
     return rows
 
 
-def _result(errors, warnings, ratios):
+def _result(errors, warnings, ratios, font_observation=None):
     passed = not errors
     if len(errors) > 80:
         total = len(errors)
         errors = errors[:80] + [_issue("diagnostic_limit", f"{total} issues; first 80 shown")]
-    return {
+    result = {
         "status": "static_pass_render_unobserved" if passed else "fail",
         "static_status": "pass" if passed else "fail",
         "hard_errors": errors,
@@ -321,41 +415,50 @@ def _result(errors, warnings, ratios):
         "human_quality": "UNOBSERVED",
         "unmodelled_factual_claims": "UNOBSERVED",
     }
+    if font_observation is not None:
+        result["font_observation"] = font_observation
+    return result
 
 
 def static_check(brief, recipe, html):
     """Check actual markup against locked roles; success is static only."""
     errors, warnings = [], []
+    font_observation = None
     # Independently evaluate well-formed color pairs even if the contract
     # already refuses them.  This does not assert what the CSS painted.
     ratios = _contrast(recipe, errors)
     try:
         brief = validate_brief(brief)
+        font_observation = _font_observation(brief)
         recipe = validate_recipe(recipe, brief)
     except ContractError as exc:
         errors.append(_issue("contract_invalid", str(exc), "input"))
-        return _result(errors, warnings, ratios)
+        return _result(errors, warnings, ratios, font_observation)
 
     if type(html) is not str:
         errors.append(_issue("html_type", "expected a text HTML artifact"))
-        return _result(errors, warnings, ratios)
+        return _result(errors, warnings, ratios, font_observation)
     try:
         size = len(html.encode("utf-8"))
     except UnicodeError:
         errors.append(_issue("html_encoding", "invalid Unicode HTML"))
-        return _result(errors, warnings, ratios)
+        return _result(errors, warnings, ratios, font_observation)
     if not size or size > _MAX_HTML:
         errors.append(_issue("html_size", "empty or oversized HTML"))
-        return _result(errors, warnings, ratios)
+        return _result(errors, warnings, ratios, font_observation)
     page = _Page()
     try:
         page.feed(html)
         page.close()
     except (_ParseLimit, ValueError, RecursionError, AssertionError):
         errors.append(_issue("html_parse", "HTML parsing failed or exceeded bounds"))
-        return _result(errors, warnings, ratios)
+        return _result(errors, warnings, ratios, font_observation)
     if page.duplicate_attributes:
         errors.append(_issue("duplicate_attribute", "duplicate HTML attribute"))
+    font_node = _font_profile(page, html, font_observation, errors)
+    if font_observation is not None:
+        warnings.append(_issue("font_declarations_only",
+            "font declarations and literal markup scalars only; CSS generated text, files, font load and glyph selection are not observed"))
 
     ids = {}
     for node in page.nodes:
@@ -375,7 +478,7 @@ def static_check(brief, recipe, html):
         )
     if not regions:
         errors.append(_issue("region_scope", "expected ordered distinct visible hero and adjacent anchors"))
-        return _result(errors, warnings, ratios)
+        return _result(errors, warnings, ratios, font_observation)
 
     assets = {asset["id"]: asset for asset in brief["assets"]}
     # Text/facts adjacent variants retain semantic evidence and intentionally
@@ -419,8 +522,10 @@ def static_check(brief, recipe, html):
         style = node.attrs.get("style") or ""
         if node.tag == "style":
             style += "".join(part for part in node.parts if isinstance(part, str))
-        if style:
+        if style and node is not font_node:
             style = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+            if font_observation is not None:
+                _font_extra_style(style, errors, role)
             if re.search(r"@import\b", style, re.I):
                 errors.append(_issue("style_resource", "stylesheet imports not supported", role))
             for match in _CSS_URL.finditer(style):
@@ -517,4 +622,4 @@ def static_check(brief, recipe, html):
             warnings.append(_issue("unmapped_copy", "additional visible copy needs independent factual review", role))
 
     warnings.append(_issue("static_only", "actual rendered visibility, CSS scope, retained originals, files and human quality are not attested"))
-    return _result(errors, warnings, ratios)
+    return _result(errors, warnings, ratios, font_observation)
