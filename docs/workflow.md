@@ -19,6 +19,14 @@ Use Python 3.11+ from the repository root. The compiler takes only approved copy
    {"choice_id":"p1","overrides":{}}
    ```
 
+   When the approved brief contains `copy.hero_subject_label`, planning defaults to showing that literal once before H1. Its packet offers `hero.knobs.subject_label` as `show` or `omit`, for example:
+
+   ```json
+   {"choice_id":"p1","overrides":{"hero":{"knobs":{"subject_label":"omit"}}}}
+   ```
+
+   Use an actual offered ID and the same brief, requirements and frame. No new CLI flag, mutable label text or alternate placement is admitted. A direct recipe omitting this knob defaults to omit. Without the approved field, the knob is not available.
+
 2. Save that exact response as `response.json` and resolve it, then build a fresh output:
 
    ```sh
@@ -31,9 +39,9 @@ Use Python 3.11+ from the repository root. The compiler takes only approved copy
 
    Resolve with the same canonical requirements used to freeze: changed or omitted requirements refuse a bound frame. The optional overrides are limited to the packet's typed domains; all other fields are locked.
 
-   A choice card's `theme.palette_id` refers to the displayed palette table; it may be supplied in `overrides.theme.palette_id` only when `theme_domains.palette_id` is listed. Requirement-bound packets now include that reminder, so their packet and frame identities change. Freeze a fresh frame rather than replacing the bytes of an existing frame or attempt. Unbound packet bytes are unchanged.
+   A choice card's `theme.palette_id` refers to the displayed palette table; it may be supplied in `overrides.theme.palette_id` only when `theme_domains.palette_id` is listed. Requirement-bound packets now include that reminder, so their packet and frame identities change. Freeze a fresh frame rather than replacing the bytes of an existing frame or attempt. Unbound packet bytes without the label opt-in are unchanged.
 
-   Requirement-aware resolution rechecks the compiled result after overrides. A response is resolved afresh against the original choice, not cumulatively. Refusal leaves the destination uncreated. The common evaluator checks supplied semantic roles and bounded static markup without consulting the recipe. An exit code of 0 is static acceptance only (1 = failed or refused (including invalid brief/requirements), 2 = parse / I/O, 3 = unknown or review required). It is not an HTML sanitizer, a runtime execution admission, or a proof of visibility, accessibility or visual quality. Inspect an actual render separately.
+   Requirement-aware resolution rechecks the compiled result after overrides. A response is resolved afresh against the original choice, not cumulatively. Refusal leaves the destination uncreated. The common evaluator checks supplied semantic roles and bounded static markup without consulting the recipe. An exit code of 0 is static acceptance only (1 = failed or refused (including invalid brief/requirements), 2 = parse / I/O, 3 = unknown or review required). It is not an HTML sanitizer, a runtime execution admission, or a proof of visibility, accessibility or visual quality. The common evaluator allows zero or one separately associated approved noninteractive subject label inside the hero before H1 in either ordinary or compiled HTML. Wrong-role or duplicated label text is not accepted. The canonical checker enforces the selected show/omit mode. Inspect an actual render separately.
 
    When the owner separately requires one exact whole hero image, pass `--whole-hero-asset-id ID` with `--requirements` to plan/freeze and repeat it at resolve. The common requirement's `media.hero.required` must contain exactly that declared image ID with meaningful supplied alt text; optional-only media does not qualify. Only the existing image variants of axis stack, split and intro panorama can satisfy this static contain policy. Bounded overrides can vary its offered layout parameters, not the locked layout, source identity or fit policy. This does not verify actual visibility, retention or rendered quality.
 
@@ -51,6 +59,6 @@ Use Python 3.11+ from the repository root. The compiler takes only approved copy
    python -m dmh stage-region examples/reading-guide.brief.json selected.json --source original.html --expected-source-sha256 SHA256_OF_ORIGINAL --candidate-out staged.html
    ```
 
-   The candidate is written separately, only to a fresh file; no asset files are copied, no original file is replaced, and no changes are applied. Verify the returned receipt, actual integrated render, local assets, and other requirements before a human-controlled application. The receipt distinguishes exact outside-region bytes from unobserved full-program semantics or other-file verification. Unchanged source may contain pre-existing scripts or conflicting styles; staging does not authorize its execution or attest visual preservation. This workflow is for a controlled static slot, not arbitrary framework integration or automatic deployment. Mixed evidence is standalone-only in this slice; the marker-bounded fragment route refuses it.
+   The candidate is written separately, only to a fresh file; no asset files are copied, no original file is replaced, and no changes are applied. Verify the returned receipt, actual integrated render, local assets, and other requirements before a human-controlled application. The receipt distinguishes exact outside-region bytes from unobserved full-program semantics or other-file verification. Unchanged source may contain pre-existing scripts or conflicting styles; staging does not authorize its execution or attest visual preservation. This workflow is for a controlled static slot, not arbitrary framework integration or automatic deployment. Mixed evidence is standalone-only in this slice; the marker-bounded fragment route refuses it. The optional label does not alter that or the standalone font-pack requirement.
 
 The canonical checker (`check`) is complementary to the common evaluator. Actual native browser results depend on an already available supported renderer; missing or incomplete runtime observation remains unobserved, while an observed failed predicate is a failure.

@@ -201,13 +201,21 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
     audience = _text(b["audience"], "brief.audience", 500, allow_empty=True)
 
     c = _object(b["copy"], "brief.copy",
-                {"headline", "lead", "adjacent_heading", "adjacent_lead"})
+                {"headline", "lead", "adjacent_heading", "adjacent_lead"},
+                {"hero_subject_label"})
     copy = {
         "headline": _text(c["headline"], "brief.copy.headline", 240),
         "lead": _text(c["lead"], "brief.copy.lead", 1200, allow_empty=True),
         "adjacent_heading": _text(c["adjacent_heading"], "brief.copy.adjacent_heading", 240),
         "adjacent_lead": _text(c["adjacent_lead"], "brief.copy.adjacent_lead", 1200, allow_empty=True),
     }
+    # Explicit permission for one optional noninteractive hero label. The
+    # subject remains metadata: never derive display copy from it.
+    if "hero_subject_label" in c:
+        label = _text(c["hero_subject_label"], "brief.copy.hero_subject_label", 80)
+        if any(ch in "\n\t\u2028\u2029" for ch in label) or not any(ch.isalnum() for ch in label):
+            _error("brief.copy.hero_subject_label", "expected one meaningful plain-text label")
+        copy["hero_subject_label"] = label
     con = _object(b["constraints"], "brief.constraints",
                   {"allow_media", "tone", "preserve_marker_scope"}, {"allow_ornament", "font_pack"})
     constraints = {
@@ -293,6 +301,17 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
             "asset_id": asset_id,
             "label": _text(item.get("label", ""), where + ".label", 100, allow_empty=True),
         })
+
+    if "hero_subject_label" in copy:
+        # A label that exactly duplicates another entire locked display slot
+        # is ambiguous/redundant in this first optional role. Subject words
+        # within otherwise distinct required sentences remain valid.
+        label = " ".join(copy["hero_subject_label"].split())
+        existing = [v for k, v in copy.items() if k != "hero_subject_label"]
+        existing += [item["label"] for item in actions]
+        existing += [item[k] for item in evidence for k in ("title", "body", "label")]
+        if label in {" ".join(v.split()) for v in existing}:
+            _error("brief.copy.hero_subject_label", "must be distinct from complete locked display fields")
 
     if "font_pack" in constraints:
         # The whole locked renderable roster is screened before any layout
@@ -435,13 +454,18 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
     if hero_layout == "split" and hero_variant == "text" and not b["copy"]["lead"].strip():
         _error("recipe.hero.variant", "text split needs a supplied supporting lead")
 
+    hero_specs = _HERO_KNOBS[hero_layout]
+    if "hero_subject_label" in b["copy"]:
+        # This conditional enum is a semantic display choice, not a new
+        # layout, mutable text field or catalog-specific geometric knob.
+        hero_specs = {**hero_specs, "subject_label": ("enum", {"show", "omit"}, None, "omit")}
     hero = {
         "layout": hero_layout,
         "variant": hero_variant,
         "media_id": hero_media,
         "action_ids": _exact_ids(h["action_ids"], "recipe.hero.action_ids",
                                  [a["id"] for a in b["actions"]]),
-        "knobs": _knobs(h["knobs"], "recipe.hero.knobs", _HERO_KNOBS[hero_layout]),
+        "knobs": _knobs(h["knobs"], "recipe.hero.knobs", hero_specs),
     }
     if (hero_variant == "ornament" and hero_layout == "axis_stack"
             and hero["knobs"]["content_align"] != "center"):

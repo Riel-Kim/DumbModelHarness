@@ -14,6 +14,8 @@ Current slice supports `axis_stack`, `split` and image-only `intro_panorama` her
 
 A standalone `evidence_grid/mixed` can be selected for explicitly bound common requirements: at least one distinct mandatory adjacent image with meaningful supplied alt text and at least one record with no allowed image. It retains every record and literal copy in owner order, groups consecutive image/text runs, uses contain for the mandatory images, and leaves all remaining records text-only (including optional images). The image-record mask and variant are locked; bounded grid parameters cannot change them. The separate `catalog/mixed-media-extension.json` binds the exact base catalog digest; ordinary unbound planning is unchanged. This is not permission to crop, replace, infer or invent art, and declared containment is not actual visibility proof. Mixed is not supported in marker-bounded fragments.
 
+The approved optional subject label is an independent copy role, not a new topology. Its typed `hero.knobs.subject_label` shows or omits the precise supplied literal without changing other copy or the mixed mask. See [intake](intake.md) and [workflow](workflow.md).
+
 The catalog records advanced mechanisms as deferred evidence, not options that the current compiler promises to render.
 
 ## Knobs and guards

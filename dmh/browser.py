@@ -97,7 +97,7 @@ _OBSERVE = r"""() => {
       foreground:fg,background:back,method:'computed-solid-backing'};
   };
   if (!root) return {root_present:false};
-  const selector='[data-role="headline"],[data-role="lead"],[data-role="adjacent-heading"],' +
+  const selector='[data-role="subject-label"],[data-role="headline"],[data-role="lead"],[data-role="adjacent-heading"],' +
     '[data-role="adjacent-lead"],[data-role="action"],[data-role="image"],' +
     '[data-role="evidence-title"],[data-role="evidence-body"],[data-role="evidence-label"],' +
     '[data-role="fact-excerpt"] h2,[data-role="fact-excerpt"] h3,' +
@@ -115,7 +115,11 @@ _OBSERVE = r"""() => {
       asset_id:image?e.getAttribute('data-asset-id'):null,
       loaded:image?e.complete&&e.naturalWidth>0&&e.naturalHeight>0:null,
       natural_width:image?e.naturalWidth:null,natural_height:image?e.naturalHeight:null,
-      actual_href:action?e.getAttribute('href'):null};
+      actual_href:action?e.getAttribute('href'):null,
+      ...(e.matches('[data-role="subject-label"]')?{
+        text:e.textContent,tag:e.tagName.toLowerCase(),
+        in_hero_claim:!!e.closest('#dmh-hero .dmh-claim'),
+        font_weight:s.fontWeight,font_style:s.fontStyle}: {})};
   });
   const overlap=[];
   for(let i=0;i<roles.length;i++) for(let j=i+1;j<roles.length;j++){
@@ -306,6 +310,52 @@ def _profile(page, url: str, name: str, w: int, h: int, motion: str,
     return out
 
 
+def _assess_subject_label(roles: list[dict], brief: dict, recipe: dict,
+                          state: str, errors: list, unknowns: list) -> None:
+    """Check only the explicitly owned optional role; never infer subject copy."""
+    desired = (brief["copy"].get("hero_subject_label") if
+               recipe["hero"].get("knobs", {}).get("subject_label") == "show"
+               else None)
+    found = [(index, role) for index, role in enumerate(roles)
+             if role.get("role") == "subject-label" or role["key"].startswith("subject-label:")]
+    key = "subject-label:"
+    if desired is None:
+        if found:
+            errors.append(_issue("unexpected_subject_label", state, key))
+        return
+    if len(found) != 1 or found[0][1]["key"] != key:
+        errors.append(_issue("required_role_count", f"{state}: {key}", key))
+        return
+    index, role = found[0]
+    head = next(((i, r) for i, r in enumerate(roles) if r["key"] == "headline:"), None)
+    # Existing required role/visibility, clipping, contrast and overlap checks
+    # still run below. Order here also checks actual visual line positions.
+    if head is not None:
+        head_index, headline = head
+        lhs, rhs = role.get("line_boxes"), headline.get("line_boxes")
+        if index >= head_index or (lhs and rhs and
+                max(b["y"] + b["h"] for b in lhs) > min(b["y"] for b in rhs) + 2):
+            errors.append(_issue("subject_label_order", state, key))
+    if any(role.get(k) is None for k in ("text", "tag", "in_hero_claim")):
+        unknowns.append(_issue("subject_label_binding_unobserved", state, key))
+    elif role["text"] != desired or role["tag"] != "p" or not role["in_hero_claim"]:
+        errors.append(_issue("subject_label_binding_mismatch", state, key))
+    if role.get("contrast") is None:
+        unknowns.append(_issue("runtime_solid_contrast_unobserved", state, key))
+    pack = brief.get("constraints", {}).get("font_pack")
+    if pack is not None:
+        from .font_css import font_aliases
+        body_alias, _ = font_aliases(pack)
+        family, weight, style = (role.get(k) for k in
+                                 ("font_family", "font_weight", "font_style"))
+        if not all(isinstance(v, str) and v for v in (family, weight, style)):
+            unknowns.append(_issue("subject_label_font_unobserved", state, key))
+        elif (family.split(",", 1)[0].strip().strip('"\'') != body_alias
+              or weight != "700" or style != "normal"):
+            # Computed declaration evidence only, not selected glyph/face bytes.
+            errors.append(_issue("subject_label_computed_font_mismatch", state, key))
+
+
 def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, list]:
     """Pure classification of observations; tests here may use labelled simulants."""
     errors, warnings, unknowns = [], [], []
@@ -336,6 +386,7 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
             unknowns.append(_issue("font_readiness_unobserved", label))
         roles = obs.get("roles", [])
         keys = [role["key"] for role in roles]
+        _assess_subject_label(roles, brief, recipe, label, errors, unknowns)
         required_keys = ["headline:", "adjacent-heading:"]
         for label_key in ("lead", "adjacent_lead"):
             if brief["copy"][label_key].strip():

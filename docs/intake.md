@@ -14,6 +14,8 @@ python -m dmh intake partial.json --origin owner
 
 The JSON result groups the missing decisions into purpose, content and media, with exact field paths. It distinguishes missing lists from explicitly empty actions/evidence and distinguishes missing media rights from controller-supplied metadata. Incomplete input reports missing decisions first; complete supplied data is validated before ready. Supply the actual owner decisions rather than fabricating copy to fill the gaps. Only English and Korean, the existing brief schema and its documented local anchors and content scope are supported.
 
+For an optional visible subject or brand label, add `hero_subject_label` to the existing `copy` object only when its literal is approved. Use meaningful plain text (at most 80 characters, no line breaks or tabs), distinct from every other complete locked display field. Omission does not create a question or infer display text from the top-level `subject`. With common requirements, include the same exact field in `fixed_copy`, not `optional_ui_labels`. The intake binding covers the supplied label; it is optional permission to display that literal, not new copy authority.
+
 A complete explicitly owner-supplied brief does not require another approval step:
 
 ```sh

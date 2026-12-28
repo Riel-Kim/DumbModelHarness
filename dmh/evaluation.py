@@ -143,6 +143,9 @@ def _requirements(brief, requirements):
         normalized.append(_normal(value))
     if len(set(normalized)) != len(normalized):
         raise ContractError("requirements.copy: duplicate normalized UI label")
+    if ("hero_subject_label" in brief["copy"]
+            and _normal(brief["copy"]["hero_subject_label"]) in normalized):
+        raise ContractError("requirements.copy: hero subject label is a distinct role, not an optional UI label")
     media = _object(req["media"], {"hero", "evidence"}, "requirements.media")
     known = {a["id"] for a in brief["assets"]} if brief["constraints"]["allow_media"] else set()
     _media_role(media["hero"], known, "media.hero")
@@ -310,8 +313,7 @@ def _without_verified_actions(node, excluded):
     return "".join(parts)
 
 
-def _rest(text, required, neutral):
-    """Return meaningful unmapped text.  No automatic factual inference."""
+def _after_required(text, required):
     remainder = text
     for phrase in sorted((x for x in required if x), key=len, reverse=True):
         positions = _spans(remainder, phrase)
@@ -319,10 +321,97 @@ def _rest(text, required, neutral):
             return None
         i, j = positions[0]
         remainder = remainder[:i] + " " * (j - i) + remainder[j:]
+    return remainder
+
+
+def _rest(text, required, neutral):
+    """Return meaningful unmapped text.  No automatic factual inference."""
+    remainder = _after_required(text, required)
+    if remainder is None:
+        return None
     for phrase in sorted((_normal(x) for x in neutral), key=len, reverse=True):
         for i, j in reversed(_spans(remainder, phrase)):
             remainder = remainder[:i] + " " * (j - i) + remainder[j:]
     return "".join(ch for ch in remainder if ch.isalnum())
+
+
+def _hero_subject_unit(page, hero, brief, req, errors, reviews):
+    """Find one exact separate, noninteractive label before the hero H1.
+
+    No compiler markers. An inline part of a longer approved phrase is not
+    an independent label. If a larger approved phrase spans distinct blocks,
+    association is uncertain rather than grounds for counting or erasing it.
+    """
+    label = _normal(brief["copy"].get("hero_subject_label", ""))
+    if not label:
+        return None
+    headings = [n for n in _walk(hero) if not n.hidden and _heading_level(n) == 1]
+    if len(headings) != 1:
+        return None  # the required heading gate diagnoses this
+    heading = headings[0]
+    locked = [v for key, v in brief["copy"].items() if key != "hero_subject_label"]
+    locked += [a["label"] for a in brief["actions"]]
+    locked += [v for entry in brief["evidence"] for v in _phrases(entry)]
+    locked += req["copy"]["optional_ui_labels"]
+    locked_units = [n for text in locked for n in _match_units(page.root, text)]
+    def interactive_or_heading(n):
+        return (n.tag in {"a", "button"}
+                or (_inside(n, hero) and (n.tag == "article" or _heading_level(n) is not None))
+                or bool(set((n.attrs.get("role") or "").lower().split()) & {"link", "button"})
+                or any(key in n.attrs for key in ("href", "tabindex", "contenteditable")))
+
+    candidates = []
+    for node in _match_units(page.root, label):
+        enclosing = [unit for unit in locked_units if unit is not node and _inside(node, unit)]
+        inline = False
+        for unit in enclosing:
+            ancestor = node
+            while ancestor is not unit and ancestor.tag not in _BLOCK and ancestor.tag != "br":
+                ancestor = ancestor.parent
+            if ancestor is unit:
+                inline = True
+                break
+        if inline:
+            continue  # part of a longer exact approved phrase, not a new label
+        if enclosing:
+            reviews.append(_issue("subject_label_association",
+                                  "subject text within a larger multi-unit phrase needs role review"))
+            continue
+        allowed = (_inside(node, hero) and node is not hero and node.order < heading.order
+                   and not _inside(heading, node)
+                   and not any(interactive_or_heading(n) for n in _walk(node)))
+        ancestor = node.parent
+        # Inspect enclosing focus/editability even at or above the hero.
+        # The old article/heading exclusion stays local to the hero role.
+        while ancestor is not None and not interactive_or_heading(ancestor):
+            ancestor = ancestor.parent
+        if allowed and ancestor is None:
+            candidates.append(node)
+        else:
+            errors.append(_issue("subject_label_role",
+                                 "separate subject label is outside its approved pre-heading hero role"))
+    if len(candidates) > 1:
+        errors.append(_issue("subject_label_duplicate", "approved hero subject label appears more than once", "hero"))
+        return None
+    return candidates[0] if candidates else None
+
+
+def _subject_remainder(text, required, neutral, label):
+    """Additional subject-label text after locked role matching.
+
+    A label contained in another complete expressly approved neutral phrase
+    is not an independent duplicate. A collection of smaller neutral labels
+    cannot silently erase a separate complete subject label.
+    """
+    remainder = _after_required(text, required)
+    if remainder is None:
+        return False  # the ordinary required/prose gate diagnoses uncertainty
+    spans = _spans(remainder, label)
+    if not spans:
+        return False
+    allowed = [span for phrase in neutral for span in _spans(remainder, _normal(phrase))
+               if _normal(phrase) != label]
+    return any(not any(l <= a and b <= r for l, r in allowed) for a, b in spans)
 
 
 def _profile(page, ids, allowed_pairs, errors, font_node=None, font_observation=None):
@@ -464,10 +553,19 @@ def _assess(brief, req, page, errors, reviews, warnings, font_node=None, font_ob
         elif len(candidates) > 1:
             reviews.append(_issue("excerpt_association", "multiple possible permitted excerpts", "hero"))
 
+    subject = _normal(copy.get("hero_subject_label", ""))
+    label_unit = _hero_subject_unit(page, hero, brief, req, errors, reviews) if subject else None
+    if label_unit is not None:
+        # Remove only the verified node, separately from the verified actions.
+        # It cannot substitute for a required heading/lead.
+        excluded_actions.add(label_unit.order)
     for role, region, values in (("hero", hero, hero_text),
                                  ("adjacent", adjacent, adjacent_text)):
         visible_copy = (_normal(_without_verified_actions(region, excluded_actions))
                         if role == "hero" else region.visible_text())
+        if subject and _subject_remainder(visible_copy, values,
+                                          req["copy"]["optional_ui_labels"], subject):
+            errors.append(_issue("subject_label_role", "subject label is duplicated or outside its approved hero label role", role))
         remainder = _rest(visible_copy, values, req["copy"]["optional_ui_labels"])
         if remainder is None or remainder:
             reviews.append(_issue("unmapped_copy",

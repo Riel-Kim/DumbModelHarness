@@ -240,6 +240,10 @@ def _domains(brief: dict, plan: dict, source_catalog: dict) -> dict:
                     variants = sorted({r["variant"] for r in selected} & {"image", "ornament"})
                     spec["only"] = variants[0] if len(variants) == 1 else variants
                 knobs[key] = spec
+            if region == "hero" and "hero_subject_label" in brief["copy"]:
+                if any(r["knobs"].get("subject_label") not in ("show", "omit") for r in selected):
+                    raise ContractError("choice: invalid frozen owner subject-label mode")
+                knobs["subject_label"] = {"values": ["omit", "show"]}
             domains[region][layout] = knobs
     return domains
 
@@ -340,6 +344,9 @@ def _packet(brief, plan, source_catalog):
     if any(card["adjacent"]["variant"] == "mixed" for card in cards):
         packet["response"] += (" Mixed image_evidence_ids are locked mandatory record IDs. "
                                "All other records remain text-only; do not change the mask or variant.")
+    if "hero_subject_label" in brief["copy"] and cards:
+        packet["response"] += (" subject_label only shows or omits the exact approved "
+                               "brief.copy.hero_subject_label; never supply new text or location.")
     if palette_selection is not None:
         del packet["theme_domains"]["palette"]
         packet["theme_domains"]["palette_id"] = list(palette_selection["ids"])
