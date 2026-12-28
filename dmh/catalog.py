@@ -1,6 +1,7 @@
 """Small deterministic candidate planner for the first static development slice."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -12,6 +13,8 @@ from .palette_selection import validate_palette_selection
 
 DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "catalog" / "formulas.json"
 MAX_CATALOG_BYTES = 64 * 1024
+MAX_REQUIREMENT_TRIALS = 64
+WHOLE_HERO_LAYOUTS = frozenset({"split", "axis_stack", "intro_panorama"})
 # Actual first-slice implementation allowlist, not the full research inventory.
 _VARIANTS = {
     "hero": {
@@ -192,16 +195,73 @@ def _pick_theme(brief: dict, hero_variant: str) -> dict:
     }
 
 
+def requirement_context(brief: dict, requirements: dict | None, whole_hero_asset_id: str | None = None):
+    """Validate explicit common requirements and bind canonical controller input.
+
+    An explicit whole hero binds an already-required shared owner image.
+    It admits only the known base contain layouts; rendered geometry and
+    source retention still require independent actual observation.
+    """
+    if requirements is None:
+        if whole_hero_asset_id is not None:
+            raise ContractError("planning: whole hero requires common requirements")
+        return None, {}
+    from .evaluation import _requirements
+    requirements = _requirements(brief, requirements)
+    try:
+        raw = json.dumps(requirements, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+        req = json.loads(raw.decode("utf-8"))
+    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
+        raise ContractError("planning: requirements are not canonical JSON") from exc
+    header = {"requirements_sha256": hashlib.sha256(raw).hexdigest()}
+    if whole_hero_asset_id is not None:
+        role = req["media"]["hero"]
+        if (type(whole_hero_asset_id) is not str or role["required"] != [whole_hero_asset_id]
+                or not any(a["id"] == whole_hero_asset_id and a["alt"].strip() for a in brief["assets"])):
+            raise ContractError("planning: whole hero must be the exact required shared owner image")
+        header["whole_hero_asset_id"] = whole_hero_asset_id
+    return req, header
+
+
+def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
+                      *, whole_hero_asset_id: str | None = None) -> str:
+    """Check actual canonical compiled static markup, never rendered geometry."""
+    from .compiler import compile_page
+    from .checks import static_check
+    from .evaluation import semantic_check
+
+    if whole_hero_asset_id is not None:
+        hero = recipe["hero"]
+        if (hero["layout"] not in WHOLE_HERO_LAYOUTS or hero["variant"] != "image"
+                or hero["media_id"] != whole_hero_asset_id):
+            return "framing_rejected"
+    try:
+        html = compile_page(brief, recipe)
+    except ContractError:
+        return "contract_rejected"
+    if static_check(brief, recipe, html)["static_status"] != "pass":
+        return "production_rejected"
+    common = semantic_check(brief, html, requirements)
+    if common["static_status"] != "pass":
+        return "common_unknown" if common["static_status"] == "UNKNOWN" else "common_rejected"
+    return "pass"
+
+
 def plan(brief: dict, catalog_path: str | Path | None = None, *,
-         palette_selection: dict | None = None) -> dict:
+         palette_selection: dict | None = None,
+         requirements: dict | None = None,
+         whole_hero_asset_id: str | None = None) -> dict:
     """Filter and select at most five distinct ordinary-flow dev candidates.
 
     All supplied action/evidence IDs are retained in their original order.
     No model, network, asset generation or actual browser validation occurs here.
     A caller's optional preapproved palette selection is data-only; no sampling
-    or approval inference here. Without one, the legacy plan is unchanged.
+    or approval inference here. Explicit requirements prequalify before the
+    choice cap. Without either opt-in, the legacy plan is unchanged.
     """
     brief = validate_brief(brief)
+    req, requirement_header = requirement_context(brief, requirements, whole_hero_asset_id)
     if palette_selection is not None:
         palette_selection = validate_palette_selection(brief, palette_selection)
     catalog = load_catalog(catalog_path)
@@ -216,6 +276,16 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     }
     if palette_selection is not None:
         output["palette_selection"] = palette_selection
+    trials = 0
+    rejected: dict[str, int] = {}
+    if req is not None:
+        output.update(requirement_header)
+        output["prequalification"] = {
+            "basis": "compiled_production_and_common_static_only",
+            "trials": 0, "rejected": {}, "trial_limit_reached": False,
+            "rendered": "UNOBSERVED", "asset_files": "UNOBSERVED",
+            "actual_framing": "UNOBSERVED", "human_quality": "UNOBSERVED",
+        }
     regions = {
         region: {x["layout"]: x for x in records}
         for region, records in catalog["regions"].items()
@@ -245,6 +315,17 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         (x for x in wide_assets if x["id"] not in asset_refs),
         wide_assets[0] if wide_assets else None,
     )
+    if req is not None:
+        role = req["media"]["hero"]
+        allowed_ids = role["required"] or role["optional"]
+        allowed_hero = [a for a in assets if a["id"] in allowed_ids]
+        # Distinct ordinary/panoramic options may use different optional
+        # supplied assets, never substitute for a required hero.
+        def pick(permitted):
+            return next((x for x in permitted if x["id"] not in asset_refs),
+                        permitted[0] if permitted else None)
+        hero_asset = pick(allowed_hero)
+        panorama_asset = pick([x for x in allowed_hero if x in wide_assets])
     panorama_record = regions["hero"].get("intro_panorama", {})
     panorama_modes = panorama_record.get("params", {}).get("intro_mode", {}).get("values", ())
     panorama_mode = (
@@ -324,6 +405,30 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
                         continue
                 ornament_heroes.append((layout, "ornament"))
 
+    if req is not None:
+        if req["media"]["hero"]["required"]:
+            heroes = [h for h in heroes if h[1] == "image"]
+            ornament_heroes = []
+        if whole_hero_asset_id is not None:
+            heroes = [h for h in heroes if h[0] in WHOLE_HERO_LAYOUTS and h[1] == "image"]
+        if not req["copy"]["hero_fact_excerpt_ids"]:
+            heroes = [h for h in heroes if h[1] != "facts"]
+        # Current adjacent image layouts use the entire supplied image
+        # roster; text layouts use none. No inferred mixed-media variant.
+        evidence_roles = req["media"]["evidence"]
+        needs_images = any(role["required"] for role in evidence_roles)
+        allows_all_images = all(
+            item["asset_id"] in role["required"] + role["optional"] and role["max"] == 1
+            for item, role in zip(evidence, evidence_roles)
+        )
+        adjacent = [a for a in adjacent if (
+            allows_all_images if a[1] == "image" else not needs_images
+        )]
+        if needs_images and not allows_all_images:
+            add_reason("REQUIRED_MEDIA_MIX_UNSUPPORTED",
+                       "No current adjacent layout can display just the permitted required/optional record images.")
+        if not (heroes or ornament_heroes):
+            add_reason("REQUIRED_HERO_UNAVAILABLE", "No implemented hero fits the explicit shared role.")
     if not (heroes or ornament_heroes) or not adjacent:
         output["status"] = "unsupported"
         add_reason(
@@ -372,9 +477,13 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     # heroes. Greedy diversity favors a different
     # hero topology, then adjacent topology, then distinct evidence/media channel.
     # No color-only or knob-only alternatives count as variety.
+    if req is not None:
+        # Consider real ornament/adjacent combinations before capping the
+        # eligible roster, not just a single possibly rejected pairing.
+        heroes.extend(ornament_heroes)
     pool = [(h, a) for h in heroes for a in adjacent]
     seen_hero, seen_adj, seen_shapes, seen_channels = set(), set(), set(), set()
-    pending = list(ornament_heroes)
+    pending = list(ornament_heroes) if req is None else []
     prefer_image = bool(pending and pool and heroes[0][1] == "image")
 
     def precedence(pair: tuple) -> tuple:
@@ -407,6 +516,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         "split": "Paired reading zones for the supplied adjacent content.",
     }
     while (pool or pending) and len(output["choices"]) < 5:
+        if req is not None and trials >= MAX_REQUIREMENT_TRIALS:
+            break
         if pending and not prefer_image:
             h = pending.pop(0)
             # Choose a compatible adjoining real evidence topology. Do not
@@ -417,7 +528,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             h, a = pair
             pool.remove(pair)
             prefer_image = False
-        if h[0] == "intro_panorama" and h[0] in seen_hero:
+        if req is None and h[0] == "intro_panorama" and h[0] in seen_hero:
             continue  # One distinct panorama, not variants of the same wide asset.
         # Alternate variants that change only text/facts labeling within an
         # already seen physical/channel combination are not distinct plans.
@@ -453,7 +564,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         theme = _pick_theme(brief, h[1])
         if palette_selection is not None:
             theme["palette"] = dict(palette_selection["palettes"][palette_selection["default_id"]])
-        recipe = validate_recipe({
+        recipe_input = {
             "schema": "dmh.recipe.v1",
             "brief_id": brief["id"],
             "hero": {
@@ -468,7 +579,20 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             },
             "theme": theme,
             "treatments": valid_treatments(h, a),
-        }, brief)
+        }
+        if req is None:
+            recipe = validate_recipe(recipe_input, brief)
+        else:
+            trials += 1
+            try:
+                recipe = validate_recipe(recipe_input, brief)
+            except ContractError:
+                outcome = "contract_rejected"
+            else:
+                outcome = prequalify_recipe(brief, recipe, req, whole_hero_asset_id=whole_hero_asset_id)
+            if outcome != "pass":
+                rejected[outcome] = rejected.get(outcome, 0) + 1
+                continue
         reason = hero_reason[h] + " " + adjacent_reason[a[0]]
         if a[1] == "image":
             reason += " Each item retains its distinct supplied media."
@@ -483,6 +607,15 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         seen_adj.add(a[0])
         seen_shapes.add((h[0], a[0]))
         seen_channels.add((h[1], a[1]))
+    if req is not None:
+        output["prequalification"].update({
+            "trials": trials, "rejected": rejected,
+            "trial_limit_reached": bool(pool or pending) and trials >= MAX_REQUIREMENT_TRIALS,
+        })
+        if not output["choices"]:
+            output["status"] = "unsupported"
+            add_reason("NO_STATIC_COMPATIBLE_CHOICE",
+                       "No candidate passed both production and common static checks within the implemented search.")
     if len(output["choices"]) < 3:
         add_reason("LIMITED_DISTINCT_CHOICES", "Only materially different compatible choices are returned.")
     return output
