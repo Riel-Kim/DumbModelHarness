@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "status": "metadata_corpus_frozen__visual_review_in_progress",
+  "reviewed_on": "2026-12-29",
+  "source_issue": "https://github.com/Riel-Kim/DumbModelHarness/issues/177",
+  "candidate_target": 200,
+  "unique_preview_keys": 209,
+  "selection_target": 30,
+  "visual_review_complete": false,
+  "selected_count": null,
+  "recreated_count": 0,
+  "source_lanes": {
+    "static_templates": 37,
+    "bespoke_standalone": 22,
+    "astro": 34,
+    "public_editorial": 35,
+    "modern_frameworks": 36,
+    "public_showcases": 33,
+    "vue_svelte": 12
+  },
+  "notes": "Counts are unique normalized candidate URL keys, not proven distinct visual compositions. The private source/provenance and review register is the working evidence; do not infer reuse rights or quality from candidate entries. The reference stage precedes formula design and product implementation.",
+  "capture_tools": [
+    {
+      "name": "Playwright",
+      "license": "Apache-2.0",
+      "source": "https://github.com/microsoft/playwright",
+      "docs": [
+        "https://playwright.dev/docs/screenshots",
+        "https://playwright.dev/docs/emulation",
+        "https://playwright.dev/docs/test-snapshots",
+        "https://playwright.dev/docs/api/class-cdpsession"
+      ],
+      "role": "proposed single browser renderer and fixed-state comparison"
+    },
+    {
+      "name": "Chromium DevTools Protocol",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/ChromeDevTools/devtools-protocol",
+      "docs": [
+        "https://chromedevtools.github.io/devtools-protocol/tot/DOMSnapshot/",
+        "https://chromedevtools.github.io/devtools-protocol/tot/CSS/"
+      ],
+      "role": "proposed measurement of visible geometry, selected styles and fonts; browser/protocol version must be pinned"
+    },
+    {
+      "name": "SingleFile",
+      "license": "AGPL-3.0",
+      "source": "https://github.com/gildas-lormeau/SingleFile",
+      "docs": [
+        "https://github.com/gildas-lormeau/SingleFile/blob/main/faq.md"
+      ],
+      "role": "optional authorized offline reference archive, not source reconstruction; not necessary for initial pilot"
+    },
+    {
+      "name": "ArchiveWeb.page",
+      "license": "AGPL-3.0",
+      "source": "https://github.com/webrecorder/archiveweb.page",
+      "docs": [
+        "https://archiveweb.page/en/download/"
+      ],
+      "role": "optional authorized multi-state archival only, not default"
+    },
+    {
+      "name": "Monolith",
+      "license": "0BSD",
+      "source": "https://github.com/Y2Z/monolith",
+      "docs": [
+        "https://github.com/Y2Z/monolith/blob/master/README.md"
+      ],
+      "role": "optional authorized single-file archive; not complete design measurements"
+    }
+  ],
+  "qualification": "Research only; tool source/licenses checked. No software installation, capture implementation, source reuse, archive collection or rendering-quality claim. Only public visual observation and explicitly authorized content; no original reference code or images in product output."
+}
