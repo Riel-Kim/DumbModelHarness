@@ -54,6 +54,26 @@ class PreservationVerify(unittest.TestCase):
         self.assertEqual(self.key(ob(b'{"x":1.0}'),ob(b' { "x" : 1e0 }\n'),raw,False),
                          self.key(ob(b'{"x":1}'),case=raw,fn=False))
 
+    def test_captured_tagged_numeric_representation_retains_only_matching_pin(self):
+        prior=ob(b'{"return":1}\n')
+        current=ob(b'{"return":1.0}\n')
+        case=replace(KEEP,compare="ordered_json")
+        pin=self.key(prior,case=case)
+        r,w=self.check(pin,current,current,case=case)
+        self.assertEqual((r.status,r.verdict),("observed_checks_passed","PASS"))
+        self.assertEqual([(row.id,row.required,row.verdict) for row in r.cases],
+                         [("change",True,"PASS"),("keep",True,"PASS")])
+        self.assertEqual(w.calls.count((CAND.digest,"keep")),2)
+
+        pin=self.key(prior)
+        r,w=self.check(pin,current,current)
+        self.assertEqual((r.status,r.verdict),("unverified","UNKNOWN"))
+        self.assertEqual([(row.id,row.required,row.verdict) for row in r.cases],
+                         [("change",True,"PASS"),("keep",True,"UNKNOWN")])
+        self.assertEqual(r.cases[1].reason,"fresh baseline does not match pinned preservation receipt")
+        self.assertEqual(w.calls.count((BASE.digest,"keep")),2)
+        self.assertNotIn((CAND.digest,"keep"),w.calls)
+
     def test_missing_stale_pin_means_unknown_and_candidate_not_observed(self):
         k=self.key(ob())
         for pin,obs,env in [(None,ob(),ENV),("incorrect",ob(),ENV),(k,ob(b'{"return":1}'),ENV),
