@@ -61,4 +61,31 @@ Use Python 3.11+ from the repository root. The compiler takes only approved copy
 
    The candidate is written separately, only to a fresh file; no asset files are copied, no original file is replaced, and no changes are applied. Verify the returned receipt, actual integrated render, local assets, and other requirements before a human-controlled application. The receipt distinguishes exact outside-region bytes from unobserved full-program semantics or other-file verification. Unchanged source may contain pre-existing scripts or conflicting styles; staging does not authorize its execution or attest visual preservation. This workflow is for a controlled static slot, not arbitrary framework integration or automatic deployment. Mixed evidence is standalone-only in this slice; the marker-bounded fragment route refuses it. The optional label does not alter that or the standalone font-pack requirement.
 
+## Explicit paired gallery profile
+
+Select `--catalog-profile intro-gallery-rail` only for a standalone gallery task with these exact approved inputs:
+
+- Nonblank H1, lead, adjacent heading and adjacent lead; one action to `#dmh-adjacent`. No hero media, separate subject label, hero fact excerpts or optional UI labels.
+- Exactly three evidence records, each with a distinct declared local raster, meaningful alt text and natural width/height ratio 0.90–1.78 inclusive. Preserve their supplied order.
+- `constraints.allow_media: true`, explicit `allow_ornament: false`, and the locale's [pinned font pack and matching common fonted scope](fonts.md).
+- Common requirements: `media.hero` is `{"required":[],"optional":[],"max":0}`; each of the three evidence roles requires exactly its own asset ID, has no optional IDs and has `max: 1`. No whole-hero override.
+
+With your approved `gallery.brief.json`, `gallery.requirements.json` and a local `gallery-pack/assets/` directory, from the repository root:
+
+```sh
+python -m dmh plan gallery.brief.json --requirements gallery.requirements.json --catalog-profile intro-gallery-rail --font-pack-root "$PWD/font-packs"
+python -m dmh freeze gallery.brief.json --requirements gallery.requirements.json --catalog-profile intro-gallery-rail --font-pack-root "$PWD/font-packs" --frame-out gallery.frame.json > gallery.packet.json
+# Save the actor's exact response from the offered packet as gallery.response.json.
+python -m dmh resolve gallery.brief.json gallery.frame.json gallery.response.json --requirements gallery.requirements.json --catalog-profile intro-gallery-rail --recipe-out gallery.recipe.json
+python -m dmh build gallery.brief.json gallery.recipe.json --assets "$PWD/gallery-pack" --font-pack-root "$PWD/font-packs" --out gallery-candidate
+python -m dmh evaluate gallery.brief.json gallery.requirements.json gallery-candidate/index.html
+python -m dmh check gallery.brief.json gallery.recipe.json --page gallery-candidate/index.html --browser none
+```
+
+The controller selects the profile, not the actor. At most one atomic text/gallery pair is offered alongside static-prequalified ordinary choices. Its layouts, 0.34 rail ratio, calm density, palette and font are locked; select its offered ID with empty overrides. If incompatible or statically rejected, the plan records why and offers only qualified ordinary siblings.
+
+The gallery-only `catalog_profile` header binds the source even after narrowing the offered IDs or rejecting the pair. Repeat the profile and requirements on resolve, including for an ordinary sibling. Exact installed extension/base bytes are rechecked around publication. Regenerate private pre-header gallery frames; ordinary and mixed frames are unchanged. The rail is never enabled by default. The flag is mutually exclusive with the plan-only `--catalog` path.
+
+This profile is standalone only: marker staging and [local repair](repair.md) are held, including repair of an ordinary-only subset of a gallery-profile frame. A successful build and common static check do not establish actual source visibility or visual quality; `check --browser none` returns 3 for unobserved rendering.
+
 The canonical checker (`check`) is complementary to the common evaluator. Actual native browser results depend on an already available supported renderer; missing or incomplete runtime observation remains unobserved, while an observed failed predicate is a failure.

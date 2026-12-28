@@ -104,6 +104,8 @@ def _read_bound_inputs(paths, *, whole_hero_asset_id=None):
         (paths["frame"], cli._FRAME_LIMIT), (paths["requirements"], cli.MAX_JSON)))
     brief = validate_brief(cli._strict_json(b))
     frame = cli._decode_frame(f)
+    if frame.source_plan.get("catalog_profile") == catalog.GALLERY_PROFILE:
+        raise ContractError("repair-local: gallery profile repair is held; use direct freeze/resolve/build/check/evaluate")
     requirements = cli._requirement_data(q)
     try:
         normalized, plan, _ = choice._checked_frame(

@@ -341,6 +341,9 @@ def _packet(brief, plan, source_catalog):
     }
     if selected_pack is not None and cards:
         packet["response"] += " The font pairing is fixed by the brief."
+    if any(card["hero"]["layout"] == "intro_gallery_rail" for card in cards):
+        packet["response"] += (" For an intro_gallery_rail card both regions, ratio .34, calm density, "
+                               "chosen palette and font are locked; do not change its theme or geometry.")
     if any(card["adjacent"]["variant"] == "mixed" for card in cards):
         packet["response"] += (" Mixed image_evidence_ids are locked mandatory record IDs. "
                                "All other records remain text-only; do not change the mask or variant.")
@@ -449,8 +452,9 @@ def freeze_plan(
     # This detects changed observed input bytes during planning, not a signature
     # or an atomic snapshot against a concurrent replace-and-restore attacker.
     raw_catalog = _parse(before, catalog.MAX_CATALOG_BYTES)
-    current = (catalog.load_catalog(path) if raw_catalog.get("schema") == "dmh.catalog.mixed_extension.v1"
-               else raw_catalog)
+    current = (catalog.load_catalog(path) if raw_catalog.get("schema") in {
+        "dmh.catalog.mixed_extension.v1", "dmh.catalog.intro_gallery_rail_extension.v1",
+    } else raw_catalog)
     if _read_catalog_bytes(path) != before or current != source:
         raise ContractError("choice: catalog changed during freeze")
     eligible, ids, mode = _eligible_projection(full, eligible_choice_ids)
@@ -495,9 +499,21 @@ def _checked_frame(brief, frozen: FrozenPlan, *, requirements=None, whole_hero_a
     if frozen_context != context:
         raise ContractError("choice: missing or stale frozen common requirements/framing")
     expected_mask = catalog.mixed_image_evidence_ids(normalized, req)
+    gallery_eligible = catalog.gallery_rail_requirements_eligible(normalized, req, whole_hero_asset_id)
+    profile = source_plan.get("catalog_profile")
+    if "catalog_profile" in source_plan and (profile != catalog.GALLERY_PROFILE or req is None):
+        raise ContractError("choice: unsupported or unbound frozen catalog profile")
     try:
+        if profile is None and any(r["tag"] in {"GALLERY_RAIL_INCOMPATIBLE", "GALLERY_RAIL_STATIC_REJECTED"}
+                                   for r in source_plan["reasons"]):
+            raise ContractError("choice: gallery profile frame must be regenerated")
         for card in source_plan["choices"]:
             adjacent = card["recipe"]["adjacent"]
+            hero = card["recipe"]["hero"]
+            rail = hero["layout"] == "intro_gallery_rail"
+            if rail != (adjacent["layout"] == "intro_gallery_rail") or rail and (
+                    not gallery_eligible or profile != catalog.GALLERY_PROFILE):
+                raise ContractError("choice: frozen gallery rail lacks its exact paired common profile")
             if adjacent["variant"] == "mixed" and (not expected_mask
                     or adjacent["image_evidence_ids"] != list(expected_mask)):
                 raise ContractError("choice: frozen mixed roster differs from explicit mandatory common roles")
@@ -622,6 +638,8 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
             if key in theme:
                 base["theme"][key] = theme[key]
         pid = theme.get("palette_id", selection["default_id"])
+        if base["hero"]["layout"] == "intro_gallery_rail" and pid != selection["default_id"]:
+            raise ContractError("choice: gallery rail chosen palette ID is locked")
         if type(pid) is not str or pid not in selection["ids"]:
             raise ContractError("choice: unknown or unapproved palette ID")
         base["theme"]["palette"] = dict(selection["palettes"][pid])
@@ -635,6 +653,8 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
     # Full shared contract validates all types, exact roles/order, bounds and
     # palette contrast. No actor-supplied URLs, CSS, media swaps or new claims.
     result = validate_recipe(base, brief)
+    if result["hero"]["layout"] == "intro_gallery_rail" and result["theme"] != selected["theme"]:
+        raise ContractError("choice: gallery rail chosen theme is locked")
     if not overrides and canonical_bytes(result) != canonical_bytes(selected):
         raise ContractError("choice: exact no-override recipe did not survive")
     if requirements is not None:
