@@ -1,25 +1,42 @@
-# DumbModelHarness roadmap
+# Roadmap
 
-Our goal is to make a smaller coding model's changes trustworthy within explicit, measurable limits, not to replace that model with a stronger one or claim that every possible task is solvable.
+The user-selected direction is an original UI design formula harness. The previous general maintenance implementation is not part of this project. Work through the milestones in order; do not advance by claiming unobserved results.
 
-## Immediate priorities
+## 1. Candidate corpus — current
 
-- Keep diagnostic edits precise: authorized bytes only, unique matching, small scoped context, exact forward/reverse replay and unchanged original.
-- Keep material intent choices owner-controlled; distinguish unknown requirements from contradictory examples.
-- Maintain fail-closed delivery on missing evidence, failed preservation or scope violations.
-- Independently qualify a patched runtime before enabling native execution. Preserve the current hold and never use host execution as fallback.
-- Improve static portability and test it on supported platforms, including newline and Unicode handling.
+- Identify open-source capture, inspection and reconstruction tools, plus publicly viewable design sources.
+- Record roughly 200 distinct landing-page candidates, their source links, visual states and provenance. Deduplicate.
+- Assemble a shortlist of free-use, web-embeddable Korean and English fonts; check exact license and redistribution terms.
+- Review actual visual evidence and select about 30 references. Record why each was selected or excluded.
 
-## Maintenance-first research track
+**Gate:** A reviewable candidate register and a curated 30-reference study set. URLs or metadata alone are not a quality assessment.
 
-Prioritize bounded changes to existing code over greenfield work. The [architecture reset proposal](docs/architecture-reset.md) identifies the missing pre-enrollment intake denominator and the held delivery path, and separates static model attempts from measured verification without bypassing the execution hold. Use the [maintenance-first evaluation protocol](docs/maintenance-evaluation.md) for all prospectively enrolled tasks, and also count incoming requests before eligibility and the human effort to make them admissible. Do not add another edit protocol before establishing where task attempts actually fail. This is a testable direction, not a claim of frontier-model equivalence.
+## 2. Reference recreation and evidence
 
-## Evidence-driven development
+- Recreate the 30 selected landing-page hero/adjacent-section slices using independent implementation and suitable original or licensed substitutes, not copied reference code or imagery.
+- Freeze viewport, state, content and rendering conditions. Compare original and recreated renders for geometry, hierarchy, responsive behavior, typography, spacing, color and visual differences.
+- Record unresolved gaps, substitutions and independent human review instead of claiming a perfect match.
 
-- Select harder real-world tasks prospectively, with distinct issue families and reproducible references.
-- Compare an identical small model under matched inputs, access, budgets and conditions with and without harness changes. Report equal, worse, uncertain and better outcomes, without using stronger models to hide failures.
-- Evaluate exact requested behavior, preservation of existing cases and owner-authorized resource bounds. Track solver outcomes separately from tool/safety outcomes, observed checks and cost.
-- Keep independent held-out inputs outside the editable source and model context. Use publicly shareable synthetic fixtures for reproducibility, not as a stand-in for sealed evaluation.
-- When the intended task cannot be completed under the approved constraints, return a clear failure or unknown and leave the original unchanged.
+**Gate:** A reviewed reconstruction and measured evidence for each selected reference. Do not confuse fidelity to a reference with original-design quality.
 
-These are research goals, not promises of complete coverage, reliability, model improvement, performance, or release dates.
+## 3. Design formula and harness architecture
+
+- Use the reconstruction evidence to design compact, parameterized formulas: semantic layout/content roles, adjustable ranges, typography, palette roles, breakpoints, substitutions, compatibility and exclusions.
+- Specify how a new brief is mapped to compatible formulas and how each formula can be checked.
+
+**Gate:** Evidence-backed formulas with meaningful variation ranges and composition rules, not screenshots, copied CSS or generic style adjectives.
+
+## 4. Implement and verify the bounded workflow
+
+- Build formula selection and composition, actual rendering, deterministic layout/overflow/contrast/interaction checks, bounded corrections and honest failure reporting.
+- Use appropriately licensed fonts and original assets.
+
+**Gate:** Demonstrate a new brief from formula selection through real rendered evidence.
+
+## 5. Test and improve with the same small model
+
+- Freeze new briefs, comparable time/call/token budgets and accessible references before attempts.
+- Compare direct Luna Low, a pinned relevant public design skill when available, and the formula harness. Include all outcomes, even failures or incomplete work.
+- Separately evaluate human blind design judgement, objective responsive/function checks, and reference reproduction fidelity. Account for human curation, formula-authoring and preparation effort.
+
+**Gate:** Improve the design process and structure only from real observed shortcomings. Do not claim reference-level or frontier-level quality without independent evidence.
