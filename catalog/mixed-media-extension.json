@@ -1,0 +1,6 @@
+{
+  "schema": "dmh.catalog.mixed_extension.v1",
+  "base_sha256": "2b52881bdd44344873bff05c11c1abdad85a2e659bb8a3baeff09cf30ed809d6",
+  "layout": "evidence_grid",
+  "variant": "mixed"
+}

@@ -81,19 +81,24 @@ class RequirementsAwarePlanningTests(unittest.TestCase):
         self.assertTrue(all(c["recipe"]["hero"]["media_id"] == "second-hero" for c in p["choices"]))
         self.assertNotIn("intro_panorama", [c["recipe"]["hero"]["layout"] for c in p["choices"]])
 
-    def test_optional_media_roles_and_forbidden_media_not_mixed(self):
+    def test_optional_media_roles_and_forbidden_media_exact_mixed(self):
         b, _, req = fixture()
         req["media"]["hero"] = {"required": [], "optional": [], "max": 0}
         req["media"]["evidence"][1] = {"id": "loop", "required": [], "optional": [], "max": 0}
         p = catalog.plan(b, requirements=req)
-        self.assertEqual(p["status"], "unsupported")
-        self.assertEqual(p["choices"], [])
-        self.assertIn("REQUIRED_MEDIA_MIX_UNSUPPORTED", {r["tag"] for r in p["reasons"]})
+        self.assertAllStatic(b, req, p["choices"])
+        self.assertTrue(all(c["recipe"]["hero"]["media_id"] is None
+                            and c["recipe"]["adjacent"]["variant"] == "mixed"
+                            and c["recipe"]["adjacent"]["image_evidence_ids"] == ["fold"]
+                            for c in p["choices"]))
+        self.assertIn("EXPLICIT_MIXED_MEDIA", {r["tag"] for r in p["reasons"]})
+        # Optional-only image permission isn't authority to automatically
+        # switch the ordinary planner to a mixed composition.
         req["media"]["evidence"][0] = {"id": "fold", "required": [], "optional": ["fan"], "max": 1}
         p = catalog.plan(b, requirements=req)
         self.assertAllStatic(b, req, p["choices"])
         self.assertTrue(all(c["recipe"]["hero"]["media_id"] is None
-                            and c["recipe"]["adjacent"]["variant"] != "image"
+                            and c["recipe"]["adjacent"]["variant"] not in {"image", "mixed"}
                             for c in p["choices"]))
         self.assertTrue(all(c["recipe"]["hero"]["variant"] != "facts" for c in p["choices"]))
 

@@ -484,14 +484,19 @@ def static_check(brief, recipe, html):
     # Text/facts adjacent variants retain semantic evidence and intentionally
     # leave optional linked media unused. Only declared recipe-selected media
     # can appear as generated page resources.
-    require_media = recipe["adjacent"]["variant"] == "image"
+    adjacent_recipe = recipe["adjacent"]
+    variant = adjacent_recipe["variant"]
+    image_entry_ids = set(
+        adjacent_recipe["image_evidence_ids"] if variant == "mixed" else
+        adjacent_recipe["evidence_ids"] if variant == "image" else ()
+    )
     entries_by_id = {item["id"]: item for item in brief["evidence"]}
-    entries = [entries_by_id[key] for key in recipe["adjacent"]["evidence_ids"]]
+    entries = [entries_by_id[key] for key in adjacent_recipe["evidence_ids"]]
     selected = set()
     if recipe["hero"]["media_id"] is not None:
         selected.add(recipe["hero"]["media_id"])
-    if require_media:
-        selected.update(entry["asset_id"] for entry in entries if entry["asset_id"] is not None)
+    selected.update(entry["asset_id"] for entry in entries
+                    if entry["id"] in image_entry_ids and entry["asset_id"] is not None)
     paths = {assets[key]["path"] for key in selected}
     image_roles = {(assets[key]["path"], assets[key]["alt"]) for key in selected}
 
@@ -530,7 +535,9 @@ def static_check(brief, recipe, html):
                 errors.append(_issue("style_resource", "stylesheet imports not supported", role))
             for match in _CSS_URL.finditer(style):
                 url = (match.group(2) if match.group(1) else match.group(3)).strip()
-                if url not in paths and not (url.startswith("#") and len(ids.get(url[1:], [])) == 1):
+                if variant == "mixed" and url in paths:
+                    errors.append(_issue("mixed_media_scope", "mixed role images must be semantic img elements", role))
+                elif url not in paths and not (url.startswith("#") and len(ids.get(url[1:], [])) == 1):
                     errors.append(_issue("style_resource", "stylesheet resource not declared locally", role))
 
     copy = brief["copy"]
@@ -566,11 +573,14 @@ def static_check(brief, recipe, html):
 
     expected_adjacent_images = [
         (assets[entry["asset_id"]]["path"], assets[entry["asset_id"]]["alt"])
-        for entry in entries if require_media and entry["asset_id"] is not None
+        for entry in entries
+        if entry["id"] in image_entry_ids and entry["asset_id"] is not None
     ]
     if (_images((adjacent,)) != expected_adjacent_images
             or _images((adjacent,), visible_only=False) != expected_adjacent_images):
         errors.append(_issue("adjacent_media", "adjacent visible media roster/order differs", "adjacent"))
+    if variant == "mixed" and _images((page.root,), visible_only=False) != hero_expected + expected_adjacent_images:
+        errors.append(_issue("mixed_media_scope", "mixed image roster must contain only declared role images"))
 
     # Locate one disjoint presenter per entry in DOM order based on actual
     # semantic text AND matching media; no compiler-only data attributes.
@@ -578,7 +588,8 @@ def static_check(brief, recipe, html):
     last = -1
     all_candidates = set()
     for entry in entries:
-        candidates = _evidence_candidates(adjacent, entry, assets, entries, require_media)
+        candidates = _evidence_candidates(
+            adjacent, entry, assets, entries, entry["id"] in image_entry_ids)
         all_candidates.update(candidates)
         chosen = next((key for key in candidates if not used.intersection(key) and min(key) > last), None)
         if chosen is None:

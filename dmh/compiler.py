@@ -89,6 +89,10 @@ def _variables(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
             ("--dmh-ledger-value-fr", _number(1 - ak["label_weight"]) + "fr"),
             ("--dmh-row-pad", _number(ak["row_pad_px"]) + "px"),
         ]
+    elif adjacent["layout"] == "evidence_grid" and adjacent["variant"] == "mixed":
+        # Per-row track count and any singleton image ratio are derived from
+        # the exact ordered role roster below, not additional actor knobs.
+        properties.append(("--dmh-mixed-gap", _number(ak["gap_px"]) + "px"))
     elif adjacent["layout"] == "evidence_grid":
         columns = ak["columns"]
         feature = ak["feature_weight"]
@@ -671,6 +675,132 @@ _PANORAMA_CSS = """
   [data-dmh-root] .dmh-panorama-intro h1,
   [data-dmh-root] .dmh-panorama-center .dmh-panorama-intro h1 {
     font-size:var(--dmh-title);
+  }
+}
+"""
+
+
+# Mixed evidence respects the actual source modality and the owner order.
+# Contiguous same-modality runs are broken into exact-size rows; singleton
+# media is a whole-image editorial split, singleton text a compact reading
+# rail. No absent image slot, placeholder, reordering or invented content.
+_MIXED_GRID_CSS = """
+[data-dmh-root] .dmh-mixed-grid {
+  display:grid;
+  min-width:0;
+  gap:clamp(24px,3.4vw,46px);
+  --dmh-mixed-single-height:clamp(240px,33vw,420px);
+}
+[data-dmh-root] .dmh-mixed-row {
+  display:grid;
+  min-width:0;
+  grid-template-columns:repeat(var(--dmh-mixed-row-cols),minmax(0,1fr));
+  align-items:start;
+  gap:var(--dmh-mixed-gap);
+}
+[data-dmh-root] .dmh-mixed-row .dmh-evidence {
+  display:grid;
+  min-width:0;
+  align-content:start;
+  gap:clamp(12px,1.4vw,18px);
+}
+[data-dmh-root] .dmh-mixed-row-text .dmh-evidence {
+  border-block-start:1px solid var(--dmh-border);
+  padding-block-start:clamp(12px,1.4vw,18px);
+}
+[data-dmh-root] .dmh-mixed-row-media .dmh-evidence-media {
+  display:grid;
+  place-items:center;
+  min-width:0;
+}
+[data-dmh-root] .dmh-mixed-row-media .dmh-evidence-media img {
+  width:auto;
+  height:auto;
+  min-width:0;
+  min-height:0;
+  max-width:100%;
+  max-height:clamp(220px,31vw,400px);
+  object-fit:contain;
+}
+[data-dmh-root] .dmh-mixed-row-media .dmh-evidence-copy {
+  border-block-start:1px solid var(--dmh-border);
+  padding-block:clamp(10px,1.2vw,14px) 12px;
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence {
+  display:grid;
+  grid-template-columns:
+    minmax(0,min(62%,calc(var(--dmh-mixed-single-height) * var(--dmh-mixed-single-ratio))))
+    minmax(0,1fr);
+  gap:clamp(22px,4vw,56px);
+  align-items:center;
+  align-content:normal;
+  border-block-end:1px solid var(--dmh-border);
+  padding-block-end:clamp(18px,2.4vw,34px);
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence-media {
+  place-items:start;
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence-media img {
+  width:100%;
+  height:auto;
+  max-height:var(--dmh-mixed-single-height);
+  object-fit:contain;
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence-copy {
+  border-block-start:2px solid var(--dmh-accent);
+  padding-block:clamp(14px,2vw,24px) 0;
+  gap:clamp(10px,1.2vw,16px);
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media h3 {
+  font-size:clamp(1.35rem,2.4vw,2rem);
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence-body {
+  max-width:42ch;
+  font-size:clamp(1rem,1.25vw,1.125rem);
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text .dmh-evidence-copy {
+  display:grid;
+  grid-template-columns:minmax(0,.38fr) minmax(0,.62fr);
+  gap:8px clamp(20px,4vw,50px);
+  align-items:start;
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text h3,
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text .dmh-label {
+  grid-column:1;
+}
+[data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text .dmh-evidence-body {
+  grid-column:2;
+  grid-row:1/span 2;
+  max-width:56ch;
+}
+[data-dmh-root] .dmh-t-ink-outline .dmh-mixed-grid .dmh-evidence {
+  border:1.5px solid var(--dmh-ink);
+  padding:clamp(14px,2.2vw,25px);
+}
+@media (max-width:740px) {
+  [data-dmh-root] .dmh-mixed-row,
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence,
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text .dmh-evidence-copy {
+    grid-template-columns:minmax(0,1fr);
+    gap:clamp(12px,3vw,24px);
+    align-items:start;
+  }
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text h3,
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text .dmh-label,
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-text .dmh-evidence-body {
+    grid-column:auto;
+    grid-row:auto;
+  }
+  [data-dmh-root] .dmh-mixed-row-media .dmh-evidence-media,
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence-media {
+    place-items:center;
+  }
+  [data-dmh-root] .dmh-mixed-row-media .dmh-evidence-media img,
+  [data-dmh-root] .dmh-mixed-row-single.dmh-mixed-row-media .dmh-evidence-media img {
+    width:auto;
+    height:auto;
+    max-width:100%;
+    max-height:min(82vh,760px);
   }
 }
 """
@@ -1295,6 +1425,38 @@ def _evidence(item: dict[str, Any], variant: str, layout: str,
     )
 
 
+def _mixed_grid(items: list[dict[str, Any]], role: dict[str, Any],
+                assets: dict[str, dict[str, Any]]) -> str:
+    """Homogeneous ordered rows of actual, explicitly selected modalities."""
+    image_ids = set(role["image_evidence_ids"])
+    columns = role["knobs"]["columns"]
+    rows = []
+    start = 0
+    while start < len(items):
+        image = items[start]["id"] in image_ids
+        end = start + 1
+        while (end < len(items) and end - start < columns
+               and (items[end]["id"] in image_ids) == image):
+            end += 1
+        row = items[start:end]
+        kind = "media" if image else "text"
+        classes = "dmh-mixed-row dmh-mixed-row-" + kind
+        style = "--dmh-mixed-row-cols:" + str(len(row)) + ";"
+        if len(row) == 1:
+            classes += " dmh-mixed-row-single"
+            if image:
+                source = assets[row[0]["asset_id"]]
+                style += "--dmh-mixed-single-ratio:" + _number(source["width"] / source["height"]) + ";"
+        rows.append(
+            f'<div class="{classes}" style="{style}">'
+            + "".join(_evidence(item, "image" if image else "text", "evidence_grid", assets)
+                      for item in row)
+            + "</div>"
+        )
+        start = end
+    return '<div class="dmh-mixed-grid">' + "".join(rows) + "</div>"
+
+
 def _adjacent(brief: dict[str, Any], recipe: dict[str, Any],
               assets: dict[str, dict[str, Any]]) -> str:
     role = recipe["adjacent"]
@@ -1313,7 +1475,9 @@ def _adjacent(brief: dict[str, Any], recipe: dict[str, Any],
         + ' dmh-variant-' + variant
         + _treatment_classes(recipe, "adjacent")
     )
-    if layout == "evidence_grid":
+    if layout == "evidence_grid" and variant == "mixed":
+        group = _mixed_grid(items, role, assets)
+    elif layout == "evidence_grid":
         if role["knobs"]["feature_weight"] > 1 and len(items) > 1:
             # The featured first item is visibly wider than each sibling,
             # and its semantic order remains the brief's original order.
@@ -1365,6 +1529,9 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     stylesheet = _CSS
     if recipe["hero"]["layout"] == "intro_panorama":
         stylesheet += _PANORAMA_CSS
+    if (recipe["adjacent"]["layout"] == "evidence_grid"
+            and recipe["adjacent"]["variant"] == "mixed"):
+        stylesheet += _MIXED_GRID_CSS
     if recipe["hero"]["variant"] == "ornament":
         stylesheet += _ORNAMENT_CSS
         if recipe["hero"]["layout"] == "axis_stack":
@@ -1379,6 +1546,9 @@ def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     """Compile only a scoped region; caller owns any authorized patching."""
     brief = validate_brief(brief)
     recipe = validate_recipe(recipe, brief)
+    if (recipe["adjacent"]["layout"] == "evidence_grid"
+            and recipe["adjacent"]["variant"] == "mixed"):
+        raise ContractError("mixed evidence grid requires a standalone compiled page")
     if brief["constraints"].get("font_pack") is not None:
         raise ContractError("embedded font pack requires a standalone compiled page")
     return _fragment(brief, recipe)

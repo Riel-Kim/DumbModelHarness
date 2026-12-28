@@ -452,15 +452,19 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
         _error("recipe.hero.knobs.intro_mode", "split_decision requires a supplied supporting lead")
 
     adj = _object(r["adjacent"], "recipe.adjacent",
-                  {"layout", "variant", "evidence_ids", "knobs"})
+                  {"layout", "variant", "evidence_ids", "knobs"}, {"image_evidence_ids"})
     adjacent_layout = _enum(adj["layout"], set(_ADJACENT_KNOBS), "recipe.adjacent.layout")
     variants = {"text", "facts"} if adjacent_layout == "ruled_ledger" else {"text", "image", "facts"}
+    if adjacent_layout == "evidence_grid":
+        variants |= {"mixed"}
     adjacent_variant = _enum(adj["variant"], variants, "recipe.adjacent.variant")
     if not roster:
         if adjacent_layout != "split" or adjacent_variant != "text":
             _error("recipe.adjacent", "this layout/variant requires supplied evidence")
         if not b["copy"]["adjacent_lead"].strip():
             _error("recipe.adjacent", "text split without evidence needs a supplied adjacent lead")
+    if adjacent_variant != "mixed" and "image_evidence_ids" in adj:
+        _error("recipe.adjacent.image_evidence_ids", "only the explicit mixed variant accepts this field")
     if adjacent_variant == "image":
         if not allow_media:
             _error("recipe.adjacent.variant", "media is not permitted by the brief")
@@ -476,6 +480,26 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
                                    [e["id"] for e in roster]),
         "knobs": _knobs(adj["knobs"], "recipe.adjacent.knobs", _ADJACENT_KNOBS[adjacent_layout]),
     }
+
+    if adjacent_variant == "mixed":
+        where = "recipe.adjacent.image_evidence_ids"
+        if not allow_media or len(roster) < 2 or "image_evidence_ids" not in adj:
+            _error(where, "mixed requires permitted media and an explicit ordered proper subset")
+        ids = [_slug(item, f"{where}[{i}]")
+               for i, item in enumerate(_array(adj["image_evidence_ids"], where, len(roster)))]
+        chosen = set(ids)
+        if (not 0 < len(ids) < len(roster) or len(chosen) != len(ids)
+                or ids != [e["id"] for e in roster if e["id"] in chosen]):
+            _error(where, "must be a nonempty proper subset in original record order")
+        selected = [e["asset_id"] for e in roster if e["id"] in chosen]
+        if (None in selected or len(set(selected)) != len(selected)
+                or any(not assets[aid]["alt"].strip() for aid in selected)):
+            _error(where, "each selected record requires a distinct supplied meaningful-alt image")
+        if adjacent["knobs"]["feature_weight"] != 1:
+            _error("recipe.adjacent.knobs.feature_weight", "mixed grid has no featured priority")
+        if adjacent["knobs"]["columns"] > len(roster):
+            _error("recipe.adjacent.knobs.columns", "mixed grid cannot reserve unused columns")
+        adjacent["image_evidence_ids"] = ids
 
     th = _object(r["theme"], "recipe.theme", {"palette", "font_pair", "density"})
     pal = _object(th["palette"], "recipe.theme.palette", set(PALETTE_ROLES))
@@ -508,7 +532,8 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
             _error(where, "duplicate treatment/target pair")
         seen.add(pair)
         region = hero if target == "hero" else adjacent
-        if tid == "subject_slot" and region["variant"] != "image":
+        if tid == "subject_slot" and not (
+                region["variant"] == "image" or target == "adjacent" and region["variant"] == "mixed"):
             _error(where, "subject_slot requires an actual image variant")
         if tid == "quiet_seam" and target != "adjacent":
             _error(where, "quiet_seam is adjacent-only")

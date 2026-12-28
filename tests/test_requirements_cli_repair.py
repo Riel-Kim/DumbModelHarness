@@ -130,6 +130,48 @@ class PureRequirementsRepairTests(unittest.TestCase):
                 repair_local._read_bound_inputs(paths, whole_hero_asset_id="hero")
 
 
+    def test_selected_mixed_catalog_raw_and_base_binding(self):
+        b, q = whole_fixture()
+        q["media"]["evidence"][1] = {"id": "loop", "required": [], "optional": [], "max": 0}
+        # Both explicitly forbidden attached media and absent media metadata
+        # describe the same allowed per-record mask, not a permission to use extra art.
+        no_asset = deepcopy(b)
+        no_asset["evidence"][1]["asset_id"] = None
+        for brief in (b, no_asset):
+            with self.subTest(text_asset=brief["evidence"][1]["asset_id"]):
+                f = bound_frame(brief, q)
+                self.assertEqual(catalog.catalog_source(brief, q), catalog.MIXED_CATALOG)
+                self.assertEqual(repair_local._catalog_hash(brief, q), f.catalog_sha256)
+                self.assertEqual(f.catalog_sha256, cli._sha(catalog.MIXED_CATALOG.read_bytes()))
+        old = deepcopy(q)
+        old["media"]["evidence"][1] = {"id": "loop", "required": [], "optional": ["loop"], "max": 1}
+        self.assertEqual(catalog.catalog_source(b, old), catalog.DEFAULT_CATALOG)
+        self.assertEqual(repair_local._catalog_hash(b, old), cli._sha(catalog.DEFAULT_CATALOG.read_bytes()))
+        self.assertEqual(repair_local._catalog_hash(), cli._sha(catalog.DEFAULT_CATALOG.read_bytes()))
+
+        real = choice._read_catalog_bytes
+        def wrong_base(path):
+            raw = real(path)
+            return raw + b"\n" if path == catalog.DEFAULT_CATALOG else raw
+
+        with patch.object(choice, "_read_catalog_bytes", side_effect=wrong_base):
+            with self.assertRaisesRegex(ContractError, "catalog base differs"):
+                repair_local._catalog_hash(b, q)
+
+        for changing in (catalog.DEFAULT_CATALOG, catalog.MIXED_CATALOG):
+            with self.subTest(changing=changing.name):
+                reads = []
+                def changed_after_capture(path):
+                    raw = real(path)
+                    if path == changing:
+                        reads.append(path)
+                        if len(reads) > 1:
+                            return raw + b"\n"
+                    return raw
+                with patch.object(choice, "_read_catalog_bytes", side_effect=changed_after_capture):
+                    with self.assertRaisesRegex(ContractError, "catalog changed during read"):
+                        repair_local._catalog_hash(b, q)
+
 class RequirementsLocalWorkflowTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -199,9 +241,12 @@ class RequirementsLocalWorkflowTests(unittest.TestCase):
         self.assertFalse(self.frame.exists())
         self.assertEqual(self.freeze("--requirements", self.req, "--whole-hero-asset-id", "fan")[0], 2)
         self.assertFalse(self.frame.exists())
-        # One required adjacent image and one forbidden: unsupported in
-        # this fixed image/all-text adjacent slice; never a silent fallback.
+        # Mixed is now an explicit, narrowly supported mask. An actual
+        # required image with no meaningful supplied alt is still unsupported;
+        # do not silently select an all-text fallback or invent the missing alt.
         q["media"]["evidence"][1] = {"id": "loop", "required": [], "optional": [], "max": 0}
+        next(a for a in b["assets"] if a["id"] == "fan")["alt"] = ""
+        self.brief.write_bytes(choice.canonical_bytes(b))
         self.req.write_bytes(choice.canonical_bytes(q))
         rc, out, _ = self.call("plan", self.brief, "--requirements", self.req)
         self.assertEqual((rc, json.loads(out)["choices"]), (3, []))
@@ -258,6 +303,65 @@ class RequirementsLocalWorkflowTests(unittest.TestCase):
         self.assertEqual(self.req.read_bytes(), raw_req)
         self.assertEqual(cli._decode_frame(self.frame.read_bytes()), exact)
 
+
+    def test_mixed_local_catalog_change_refuses_before_start_or_attempt_slots(self):
+        b, q = whole_fixture()
+        q["media"]["evidence"][1] = {"id": "loop", "required": [], "optional": [], "max": 0}
+        self.inputs(b, q)
+        f = bound_frame(b, q)
+        self.assertEqual(catalog.catalog_source(b, q), catalog.MIXED_CATALOG)
+        self.assertEqual(self.freeze("--requirements", self.req), (0, f.packet_bytes, b""))
+        original_frame = self.frame.read_bytes()
+        original_req = self.req.read_bytes()
+        self.assertEqual(f.catalog_sha256, cli._sha(catalog.MIXED_CATALOG.read_bytes()))
+        start = ("repair-start", self.brief, self.frame, self.req, "--run-dir", self.run,
+                 "--assets", self.pack)
+        real = choice._read_catalog_bytes
+
+        def shifted(target):
+            def read(path):
+                raw = real(path)
+                return raw + b"\n" if path == target else raw
+            return read
+
+        for path in (catalog.DEFAULT_CATALOG, catalog.MIXED_CATALOG):
+            with self.subTest(start_changed=path.name), patch.object(
+                    choice, "_read_catalog_bytes", side_effect=shifted(path)):
+                self.assertEqual(self.call(*start)[0], 2)
+                self.assertFalse(self.run.exists())
+        rc, out, err = self.call(*start)
+        self.assertEqual((rc, err), (0, b""))
+        ready = json.loads(out)
+        header = json.loads((self.run / "run.json").read_bytes())
+        self.assertEqual(header["catalog_sha256"], f.catalog_sha256)
+        self.assertEqual({a["id"] for a in header["dependencies"]["assets"]}, {"hero", "fan"})
+        self.answer.write_bytes(b'{"choice_id":"not-offered"}')
+        first = ("repair-step", self.run, self.answer, "--run-id", ready["controller_run_id"],
+                 "--attempt", "1", "--attempt-token", ready["attempt_token"])
+        for path in (catalog.DEFAULT_CATALOG, catalog.MIXED_CATALOG):
+            with self.subTest(first_changed=path.name), patch.object(
+                    choice, "_read_catalog_bytes", side_effect=shifted(path)):
+                self.assertEqual(self.call(*first)[0], 2)
+                self.assertEqual({p.name for p in self.run.iterdir()}, {"run.json"})
+        rc, out, err = self.call(*first)
+        self.assertEqual((rc, err), (3, b""))
+        retry = json.loads(out)
+        self.assertEqual(retry["status"], "RETRY_READY")
+        self.answer.write_bytes(response(f))
+        second = ("repair-step", self.run, self.answer, "--run-id", ready["controller_run_id"],
+                  "--attempt", "2", "--attempt-token", retry["attempt_token"])
+        for path in (catalog.DEFAULT_CATALOG, catalog.MIXED_CATALOG):
+            with self.subTest(second_changed=path.name), patch.object(
+                    choice, "_read_catalog_bytes", side_effect=shifted(path)):
+                self.assertEqual(self.call(*second)[0], 2)
+                self.assertEqual({p.name for p in self.run.iterdir()}, {"run.json", "attempt-01"})
+        rc, out, err = self.call(*second)
+        self.assertEqual((rc, err), (0, b""))
+        done = json.loads(out)
+        self.assertEqual(done["status"], "STATIC_ONLY")
+        self.assertFalse(done["verified_delivery"])
+        self.assertEqual(self.frame.read_bytes(), original_frame)
+        self.assertEqual(self.req.read_bytes(), original_req)
 
 if __name__ == "__main__":
     unittest.main()
