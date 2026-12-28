@@ -24,6 +24,8 @@ In the native anchored protocol, `frame --all` can issue a single `v0:r1` edit r
 
 A successful `propose` only returns a diagnostic diff. A refused anchored edit can carry an `edit_diagnostic` with the offending edit number and exact-match information from its authorized current region. Nothing is automatically rewritten or submitted. A static proposal frame specifies only the proposal wire it actually handles; the interactive model loop can still surface bounded reads and declines. A perfect exact match says nothing about whether the algorithm is correct.
 
+When literal matching fails, `count` reports all byte-exact matches, including overlapping ones. `at` lists at most the first two zero-based UTF-8 byte offsets within the issued span, not file offsets or line numbers. If present, `context` entries pair a span-relative byte offset with a bounded source excerpt. With no complete match, `head_at` may report the first two exact physical-line starts for the anchor's first line; these are not complete-anchor matches. These locations are diagnostics, not edit selectors or permission to change additional text.
+
 ## Partial proposal frames: controller metadata
 
 Native proposal-only frames (including measured initial and failed-candidate
