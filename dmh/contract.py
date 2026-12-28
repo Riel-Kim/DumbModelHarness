@@ -14,6 +14,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from . import font_pack
+
 
 class ContractError(ValueError):
     """A supplied brief or recipe cannot be admitted to the first slice."""
@@ -177,6 +179,14 @@ def _unique(value: str, seen: set[str], where: str) -> None:
     seen.add(value)
 
 
+def _check_font_text(pack_id: str, value: str, where: str) -> None:
+    state = font_pack.font_pack_coverage(pack_id, value)
+    if state != "measured_codepoints":
+        # Do not rewrite, transliterate or silently fall back for locked copy.
+        reason = "known missing codepoint" if state == "known_missing" else "unmeasured codepoint"
+        _error(where, f"native font pack coverage refused: {reason}")
+
+
 def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
     """Admit one brief and return a fresh normalized dictionary."""
     b = _object(value, "brief", {
@@ -199,7 +209,7 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
         "adjacent_lead": _text(c["adjacent_lead"], "brief.copy.adjacent_lead", 1200, allow_empty=True),
     }
     con = _object(b["constraints"], "brief.constraints",
-                  {"allow_media", "tone", "preserve_marker_scope"}, {"allow_ornament"})
+                  {"allow_media", "tone", "preserve_marker_scope"}, {"allow_ornament", "font_pack"})
     constraints = {
         "allow_media": _boolean(con["allow_media"], "brief.constraints.allow_media"),
         "tone": _text(con["tone"], "brief.constraints.tone", 200, allow_empty=True),
@@ -211,6 +221,16 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
     if "allow_ornament" in con:
         constraints["allow_ornament"] = _boolean(
             con["allow_ornament"], "brief.constraints.allow_ornament")
+    if "font_pack" in con:
+        selected = _enum(con["font_pack"], {font_pack.PACK_ID, font_pack.KO_PACK_ID},
+                         "brief.constraints.font_pack")
+        manifest = font_pack.get_font_pack_manifest(selected)
+        if manifest is None:
+            _error("brief.constraints.font_pack", "unknown native font pack")
+        if locale != manifest.locale:
+            language = "an English" if manifest.locale == "en" else "a Korean"
+            _error("brief.constraints.font_pack", f"the native font pack requires {language} brief")
+        constraints["font_pack"] = selected
     if not constraints["preserve_marker_scope"]:
         _error("brief.constraints.preserve_marker_scope", "must be true in the first slice")
 
@@ -273,6 +293,22 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
             "asset_id": asset_id,
             "label": _text(item.get("label", ""), where + ".label", 100, allow_empty=True),
         })
+
+    if "font_pack" in constraints:
+        # The whole locked renderable roster is screened before any layout
+        # selection. This is a conservative measured cmap intersection, not
+        # browser selection, shaping, licensing or actual font-file evidence.
+        selected = constraints["font_pack"]
+        _check_font_text(selected, subject, "brief.subject")
+        for key, text in copy.items():
+            _check_font_text(selected, text, "brief.copy." + key)
+        for i, item in enumerate(actions):
+            _check_font_text(selected, item["label"], f"brief.actions[{i}].label")
+        for i, item in enumerate(evidence):
+            for key in ("title", "body", "label"):
+                _check_font_text(selected, item[key], f"brief.evidence[{i}].{key}")
+        for i, item in enumerate(assets):
+            _check_font_text(selected, item["alt"], f"brief.assets[{i}].alt")
 
     return {
         "schema": schema, "id": brief_id, "locale": locale,
@@ -452,9 +488,11 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
         if ratio < 4.5:
             _error("recipe.theme.palette",
                    f"{fg} on {bg} has nominal contrast {ratio:.2f}:1; needs at least 4.5:1")
+    selected_pack = b["constraints"].get("font_pack")
+    font_pairs = {selected_pack} if selected_pack is not None else {"system_sans", "system_editorial"}
     theme = {
         "palette": palette,
-        "font_pair": _enum(th["font_pair"], {"system_sans", "system_editorial"}, "recipe.theme.font_pair"),
+        "font_pair": _enum(th["font_pair"], font_pairs, "recipe.theme.font_pair"),
         "density": _enum(th["density"], {"calm", "regular", "compact"}, "recipe.theme.density"),
     }
 

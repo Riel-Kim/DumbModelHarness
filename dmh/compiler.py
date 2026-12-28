@@ -9,7 +9,9 @@ from html import escape
 from math import cos, hypot, radians, sin
 from typing import Any
 
-from .contract import validate_brief, validate_recipe
+from .contract import ContractError, validate_brief, validate_recipe
+from .font_css import font_role_weights, font_stacks, font_style_block
+from .font_pack import get_font_pack_manifest
 
 
 def _e(value: str) -> str:
@@ -33,6 +35,10 @@ def _treatment_classes(recipe: dict[str, Any], target: str) -> str:
 
 
 def _font_values(locale: str, font_pair: str) -> tuple[str, str]:
+    # The opt-in role aliases are exact local manifest faces; their actual
+    # file identity and runtime selection are separately qualified.
+    if get_font_pack_manifest(font_pair) is not None:
+        return font_stacks(font_pair)
     # This is a fallback stack, not a claim that any named face is installed.
     if locale == "ko":
         body = ('"Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR",'
@@ -1072,6 +1078,48 @@ def _ornament(recipe: dict[str, Any], placement: str) -> str:
 
 
 
+# Only opt-in standalone packs receive these exact role weights. Both
+# manifest profiles currently use the same locked 400/700 assignment.
+# The global alias declarations are separately pinned in the HTML head.
+_FONT_ROLE_CSS_TEMPLATE = """
+[data-dmh-root].__DMH_FONT_CLASS__ {
+  font-family:var(--dmh-body-font);
+  font-weight:400;
+  font-style:normal;
+  font-synthesis:none;
+}
+[data-dmh-root].__DMH_FONT_CLASS__ h1,
+[data-dmh-root].__DMH_FONT_CLASS__ h2 {
+  font-family:var(--dmh-display-font);
+  font-weight:700;
+  font-style:normal;
+}
+[data-dmh-root].__DMH_FONT_CLASS__ h3,
+[data-dmh-root].__DMH_FONT_CLASS__ .dmh-action,
+[data-dmh-root].__DMH_FONT_CLASS__ .dmh-label,
+[data-dmh-root].__DMH_FONT_CLASS__ .dmh-fact-title,
+[data-dmh-root].__DMH_FONT_CLASS__ .dmh-excerpt-context {
+  font-family:var(--dmh-body-font);
+  font-weight:700;
+  font-style:normal;
+}
+"""
+
+
+def _font_role_css(pack_id: str) -> str:
+    # The profile lookup validates the exact known ID. Do not silently map a
+    # future weight profile to a stale CSS assignment.
+    weights = dict(font_role_weights(pack_id))
+    if weights != {
+        "display": 700, "body": 400, "emphasis": 700,
+        "action": 700, "label": 700,
+    }:
+        raise ContractError("font pack role weights do not match the compiler")
+    return _FONT_ROLE_CSS_TEMPLATE.replace(
+        "__DMH_FONT_CLASS__", "dmh-font-" + pack_id.replace("_", "-")
+    )
+
+
 def _paragraph(text: str, klass: str, role: str) -> str:
     if not text.strip():
         return ""
@@ -1321,6 +1369,9 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
         stylesheet += _ORNAMENT_CSS
         if recipe["hero"]["layout"] == "axis_stack":
             stylesheet += _ornament_fit_css(recipe["hero"]["knobs"]["text_width"])
+    selected_pack = brief["constraints"].get("font_pack")
+    if selected_pack is not None:
+        stylesheet += _font_role_css(selected_pack)
     return "<style>\n" + stylesheet + "\n</style>\n" + root
 
 
@@ -1328,6 +1379,8 @@ def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     """Compile only a scoped region; caller owns any authorized patching."""
     brief = validate_brief(brief)
     recipe = validate_recipe(recipe, brief)
+    if brief["constraints"].get("font_pack") is not None:
+        raise ContractError("embedded font pack requires a standalone compiled page")
     return _fragment(brief, recipe)
 
 
@@ -1335,13 +1388,14 @@ def compile_page(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     """Compile a fresh, self-contained static page with local asset references."""
     brief = validate_brief(brief)
     recipe = validate_recipe(recipe, brief)
-    # A fresh standalone document shell only; no global style in fragment.
-    # Local root CSS has explicit typography/background, so the body simply
-    # removes the browser's default margin for this generated page.
+    # Standalone opt-in prelude is canonical, in the head, and contains
+    # exactly the manifest paths. Font bytes are staged/verified separately.
+    selected_pack = brief["constraints"].get("font_pack")
+    prelude = font_style_block(selected_pack) if selected_pack is not None else ""
     return (
         '<!doctype html>\n'
         f'<html lang="{_e(brief["locale"])}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f'<title>{_e(brief["subject"])}</title></head><body style="margin:0">\n'
+        f'<title>{_e(brief["subject"])}</title>' + prelude + '</head><body style="margin:0">\n'
         + _fragment(brief, recipe) + "\n</body></html>\n"
     )

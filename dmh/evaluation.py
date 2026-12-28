@@ -15,6 +15,7 @@ from .contract import ContractError, validate_brief
 from .checks import (
     _BLOCK, _GROUPS, _MAX_HTML, _Page, _ParseLimit, _heading_level, _images,
     _inside, _match_units, _normal, _orders, _sibling_group, _walk,
+    _font_observation, _font_profile, _font_extra_style,
 )
 
 _SCOPE = {
@@ -24,6 +25,11 @@ _SCOPE = {
     "adjacent_anchor": "dmh-adjacent",
     "shared_static_profile": "static-local-raster-r1",
     "protected_original": "brief_and_asset_pack",
+}
+_FONT_SCOPE = {
+    **_SCOPE,
+    "artifact": "single_static_html_with_local_rasters_and_pinned_fonts",
+    "shared_static_profile": "static-local-raster-font-r1",
 }
 _COPY_POLICY = {
     "policy": "exact_normalized_supplied_text",
@@ -51,11 +57,11 @@ def _issue(code, detail, role="page"):
     return {"role": role, "code": code, "detail": detail}
 
 
-def _result(errors, reviews, warnings):
+def _result(errors, reviews, warnings, font_observation=None):
     state = "fail" if errors else "UNKNOWN" if reviews else "pass"
     status = ("fail" if errors else "semantic_review_required" if reviews else
               "static_pass_render_unobserved")
-    return {
+    result = {
         "status": status,
         "static_status": state,
         "hard_errors": errors[:80],
@@ -75,6 +81,9 @@ def _result(errors, reviews, warnings):
         "human_quality": "UNOBSERVED",
         "verified_delivery": False,
     }
+    if font_observation is not None:
+        result["font_observation"] = font_observation
+    return result
 
 
 def _object(value, keys, where):
@@ -110,7 +119,9 @@ def _requirements(brief, requirements):
                                  "copy", "media"}, "requirements")
     if req["schema"] != "dmh.task-requirements.v1" or req["brief_id"] != brief["id"]:
         raise ContractError("requirements: schema or brief identity mismatch")
-    if req["scope"] != _SCOPE or type(req["scope"]) is not dict:
+    pack = brief["constraints"].get("font_pack")
+    scope = {**_FONT_SCOPE, "font_pack": pack} if pack is not None else _SCOPE
+    if req["scope"] != scope or type(req["scope"]) is not dict:
         raise ContractError("requirements: unsupported common scope")
     if type(req["fixed_copy"]) is not dict or req["fixed_copy"] != brief["copy"]:
         raise ContractError("requirements: fixed copy differs from approved brief")
@@ -314,7 +325,7 @@ def _rest(text, required, neutral):
     return "".join(ch for ch in remainder if ch.isalnum())
 
 
-def _profile(page, ids, allowed_pairs, errors):
+def _profile(page, ids, allowed_pairs, errors, font_node=None, font_observation=None):
     """Explicitly limited shared static profile, not render approval."""
     for node in page.nodes:
         if node.tag not in _TAGS:
@@ -338,14 +349,16 @@ def _profile(page, ids, allowed_pairs, errors):
         style = node.attrs.get("style") or ""
         if node.tag == "style":
             style += "".join(x for x in node.parts if isinstance(x, str))
-        if style:
+        if style and node is not font_node:
             style = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+            if font_observation is not None:
+                _font_extra_style(style, errors)
             if _CSS_RESOURCE.search(style):
                 errors.append(_issue("unsupported_style_resource",
                                      "first common profile uses semantic local img, not CSS resource URLs"))
 
 
-def _assess(brief, req, page, errors, reviews, warnings):
+def _assess(brief, req, page, errors, reviews, warnings, font_node=None, font_observation=None):
     if page.duplicate_attributes:
         errors.append(_issue("duplicate_attribute", "duplicate markup attribute"))
     ids = {}
@@ -372,7 +385,7 @@ def _assess(brief, req, page, errors, reviews, warnings):
         (asset["path"], asset["alt"]): asset["id"] for asset in brief["assets"]
         if asset["id"] in allowed_ids
     }
-    _profile(page, ids, pairs, errors)
+    _profile(page, ids, pairs, errors, font_node, font_observation)
     if errors:
         return  # unsupported-profile/source result; no semantic score inferred
 
@@ -478,31 +491,37 @@ def semantic_check(brief, html, requirements):
     errors, reviews, warnings = [], [], [
         _issue("static_only", "no actual rendering, security certification, original-byte proof or human quality evaluation")
     ]
+    font_observation = None
     try:
         brief = validate_brief(brief)
+        font_observation = _font_observation(brief)
         req = _requirements(brief, requirements)
     except (ContractError, TypeError) as exc:
         errors.append(_issue("task_requirements", str(exc), "input"))
-        return _result(errors, reviews, warnings)
+        return _result(errors, reviews, warnings, font_observation)
     if type(html) is not str:
         errors.append(_issue("html_type", "expected one text HTML artifact"))
-        return _result(errors, reviews, warnings)
+        return _result(errors, reviews, warnings, font_observation)
     try:
         if not html or len(html.encode("utf-8")) > _MAX_HTML:
             errors.append(_issue("html_size", "empty or oversized HTML artifact"))
-            return _result(errors, reviews, warnings)
+            return _result(errors, reviews, warnings, font_observation)
     except UnicodeError:
         errors.append(_issue("html_encoding", "invalid Unicode HTML"))
-        return _result(errors, reviews, warnings)
+        return _result(errors, reviews, warnings, font_observation)
     page = _Page()
     try:
         page.feed(html)
         page.close()
     except (ValueError, RecursionError, AssertionError):
         errors.append(_issue("html_parse", "HTML parsing failed or exceeded bounds"))
-        return _result(errors, reviews, warnings)
+        return _result(errors, reviews, warnings, font_observation)
+    font_node = _font_profile(page, html, font_observation, errors)
+    if font_observation is not None:
+        warnings.append(_issue("font_declarations_only",
+            "font declarations and literal markup scalars only; CSS generated text, files, font load and glyph selection are not observed"))
     try:
-        _assess(brief, req, page, errors, reviews, warnings)
+        _assess(brief, req, page, errors, reviews, warnings, font_node, font_observation)
     except (_ParseLimit, RecursionError):
         reviews.append(_issue("association_unobserved", "bounded static association incomplete"))
-    return _result(errors, reviews, warnings)
+    return _result(errors, reviews, warnings, font_observation)

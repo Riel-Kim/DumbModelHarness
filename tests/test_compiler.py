@@ -801,5 +801,199 @@ class OrnamentCompilerTests(unittest.TestCase):
         self.assertNotIn("dmh-ornament", before)
 
 
+
+class FontCompilerTests(unittest.TestCase):
+    """Exact standalone font prelude and limited native text roles."""
+
+    @staticmethod
+    def _font_fixture(*, ornaments=False):
+        from dmh.font_pack import PACK_ID
+        if ornaments:
+            brief, recipe = OrnamentCompilerTests._ornament_fixture()
+        else:
+            brief = _brief()
+            recipe = _recipe(brief, hero_layout="split", hero_variant="facts")
+        brief["constraints"]["font_pack"] = PACK_ID
+        recipe["theme"]["font_pair"] = PACK_ID
+        return brief, recipe
+
+    def test_native_font_pack_exact_head_prelude_and_role_css(self):
+        import re
+        from dmh.font_css import BODY_STACK, DISPLAY_STACK, font_face_paths, font_style_block
+        from dmh.font_pack import PACK_ID
+        for ornaments in (False, True):
+            with self.subTest(ornaments=ornaments):
+                brief, recipe = self._font_fixture(ornaments=ornaments)
+                before = copy.deepcopy((brief, recipe))
+                html = compile_page(brief, recipe)
+                self.assertEqual(html, compile_page(brief, recipe))
+                self.assertEqual(before, (brief, recipe))
+                head, body = html.split("</head>", 1)
+                self.assertEqual(head.count(font_style_block()), 1)
+                self.assertNotIn("data-dmh-font-pack", body)
+                self.assertEqual(head.count("@font-face"), 3)
+                self.assertNotIn("@font-face", body)
+                self.assertEqual(tuple(re.findall(r'url\("([^"]+)"\)', html)), font_face_paths())
+                self.assertNotIn("@import", html)
+                self.assertNotIn("https://", html)
+                tags = _Markup(html)
+                root = tags.named("main")[0]
+                self.assertIn("dmh-font-" + PACK_ID.replace("_", "-"), root["class"])
+                self.assertIn("--dmh-body-font:" + BODY_STACK + ";", root["style"])
+                self.assertIn("--dmh-display-font:" + DISPLAY_STACK + ";", root["style"])
+                self.assertIn("font-synthesis:none;", body)
+                self.assertIn("font-family:var(--dmh-display-font);\n  font-weight:700;", body)
+                self.assertIn("font-family:var(--dmh-body-font);\n  font-weight:400;", body)
+                self.assertIn("font-family:var(--dmh-body-font);\n  font-weight:700;", body)
+                self.assertEqual(len(tags.role("headline")), 1)
+                self.assertEqual([a["href"] for _, a in tags.role("action")],
+                                 [a["href"] for a in brief["actions"]])
+                self.assertEqual([a["data-evidence-id"] for _, a in tags.role("evidence")],
+                                 [a["id"] for a in brief["evidence"]])
+                self.assertEqual(len(tags.role("ornament")), int(ornaments))
+                self.assertEqual(tags.named("img"), [])
+                self.assertEqual(tags.named("script"), [])
+                # Exact declaration/role text only; this test neither opens
+                # any font bytes nor attests actual browser glyph selection.
+
+    def test_native_font_pack_is_not_admitted_to_marker_fragment(self):
+        for ornaments in (False, True):
+            brief, recipe = self._font_fixture(ornaments=ornaments)
+            with self.subTest(ornaments=ornaments):
+                with self.assertRaisesRegex(ContractError, "standalone"):
+                    compile_fragment(brief, recipe)
+        brief, recipe = _brief(), _recipe(_brief())
+        fragment = compile_fragment(brief, recipe)
+        self.assertNotIn("@font-face", fragment)
+        self.assertNotIn("data-dmh-font-pack", fragment)
+
+    def test_font_pack_permission_and_measured_text_coverage_are_not_bypassed(self):
+        brief, recipe = self._font_fixture()
+        no_pack = copy.deepcopy(brief)
+        del no_pack["constraints"]["font_pack"]
+        with self.assertRaises(ContractError):
+            compile_page(no_pack, recipe)
+        korean = copy.deepcopy(brief)
+        korean["locale"] = "ko"
+        with self.assertRaises(ContractError):
+            compile_page(korean, recipe)
+        unknown = copy.deepcopy(brief)
+        unknown["copy"]["headline"] = "Unsupported snowman \u2603"
+        with self.assertRaises(ContractError):
+            compile_page(unknown, recipe)
+
+    def test_old_r2_ornament_page_and_fragment_exact_bytes(self):
+        # Captured from exact R2 compiler before adding local pack CSS.
+        for layout, form, locale, page_digest, fragment_digest in (
+            ("split", "weave", "en",
+             "0bba2ac7b4bebd8d9925cca1d348ce2f891fb35a4dffc79efb4dc296b64900d6",
+             "d08b5e8a6e1a6a91afa6eccea2445caa0a0087c8cfaee7bc6636131ab4fd0e76"),
+            ("axis_stack", "fold", "ko",
+             "f6cacbce1c70897b1acc247987989f1bf212d0312838218c38ea48e49e849ff6",
+             "71cc35603eb05c1dffba2a2c2fa10e5ae7f94c15e8780f32f032e18b96e97d3a"),
+        ):
+            with self.subTest(layout=layout, form=form, locale=locale):
+                brief, recipe = OrnamentCompilerTests._ornament_fixture(
+                    layout=layout, form=form, locale=locale)
+                page, fragment = compile_page(brief, recipe), compile_fragment(brief, recipe)
+                self.assertEqual(hashlib.sha256(page.encode()).hexdigest(), page_digest)
+                self.assertEqual(hashlib.sha256(fragment.encode()).hexdigest(), fragment_digest)
+                self.assertNotIn("data-dmh-font-pack", page)
+                self.assertNotIn("DMH Fraunces", page)
+                self.assertNotIn("@font-face", page)
+
+
+
+class KoreanFontCompilerTests(unittest.TestCase):
+    """Known KO profile uses a single fixed WOFF2 and the same role weights."""
+
+    @staticmethod
+    def _ko_fixture(ornaments=False):
+        from dmh.font_pack import KO_PACK_ID
+        if ornaments:
+            brief, recipe = OrnamentCompilerTests._ornament_fixture(
+                layout="axis_stack", form="fold", locale="ko", relief="contour", repeats=3)
+        else:
+            brief = _brief(locale="ko")
+            recipe = _recipe(brief, hero_layout="split", hero_variant="facts")
+        brief["subject"] = "작은 기록"
+        brief["copy"] = {
+            "headline": "오늘의 작은 기록",
+            "lead": "하루에 한 줄씩 이야기를 남겨 보세요.",
+            "adjacent_heading": "세 가지 기록 방법",
+            "adjacent_lead": "나에게 맞는 방법을 골라 보세요.",
+        }
+        brief["actions"][0]["label"] = "기록 시작하기"
+        brief["actions"][1]["label"] = "처음으로"
+        for i, item in enumerate(brief["evidence"]):
+            item.update(title=f"연습 {i + 1}", body="한 줄의 생각을 적어 보세요.", label="기록")
+        brief["constraints"]["font_pack"] = KO_PACK_ID
+        recipe["theme"]["font_pair"] = KO_PACK_ID
+        return brief, recipe
+
+    def test_ko_standalone_exact_profile_roles_and_copy(self):
+        from dmh.font_pack import KO_PACK_ID
+        from dmh.font_css import font_face_paths, font_stacks, font_style_block
+        import re
+        for ornaments in (False, True):
+            with self.subTest(ornaments=ornaments):
+                b, r = self._ko_fixture(ornaments)
+                before = copy.deepcopy((b, r))
+                html = compile_page(b, r)
+                self.assertEqual(before, (b, r))
+                self.assertEqual(html, compile_page(b, r))
+                head, body = html.split("</head>", 1)
+                self.assertEqual(head.count(font_style_block(KO_PACK_ID)), 1)
+                self.assertEqual(head.count("@font-face"), 1)
+                self.assertIn('format("woff2");font-style:normal;font-weight:400 1000;', head)
+                self.assertEqual(tuple(re.findall(r'url\("([^"]+)"\)', html)),
+                                 font_face_paths(KO_PACK_ID))
+                self.assertNotIn("DMH Fraunces", html)
+                self.assertNotIn("DMH DM Sans", html)
+                self.assertNotIn("@font-face", body)
+                tags = _Markup(html)
+                root = tags.named("main")[0]
+                self.assertIn("dmh-font-ko-wanted-variable", root["class"])
+                stack_body, stack_display = font_stacks(KO_PACK_ID)
+                self.assertIn("--dmh-body-font:" + stack_body + ";", root["style"])
+                self.assertIn("--dmh-display-font:" + stack_display + ";", root["style"])
+                self.assertIn("font-synthesis:none;", body)
+                self.assertIn("font-family:var(--dmh-display-font);\n  font-weight:700;", body)
+                self.assertIn("font-family:var(--dmh-body-font);\n  font-weight:400;", body)
+                self.assertIn("font-family:var(--dmh-body-font);\n  font-weight:700;", body)
+                self.assertIn("word-break:keep-all;", body)
+                for value in b["copy"].values():
+                    self.assertIn(value, html)
+                self.assertEqual(len(tags.role("ornament")), 2 if ornaments else 0)
+                self.assertEqual(len(tags.role("action")), len(b["actions"]))
+                self.assertEqual(len(tags.role("evidence")), len(b["evidence"]))
+                with self.assertRaisesRegex(ContractError, "standalone"):
+                    compile_fragment(b, r)
+
+    def test_ko_profile_not_implicitly_selected_or_mixed(self):
+        from dmh.font_pack import PACK_ID
+        b, r = self._ko_fixture()
+        no_pack = copy.deepcopy(b); del no_pack["constraints"]["font_pack"]
+        wrong_locale = copy.deepcopy(b); wrong_locale["locale"] = "en"
+        bad_text = copy.deepcopy(b); bad_text["copy"]["headline"] = "기록 \U0001f984"
+        for candidate in (no_pack, wrong_locale, bad_text):
+            with self.assertRaises(ContractError):
+                compile_page(candidate, r)
+        r["theme"]["font_pair"] = PACK_ID
+        with self.assertRaises(ContractError):
+            compile_page(b, r)
+
+    def test_existing_en_font_artifacts_exact_after_generic_migration(self):
+        # Captured from immutable font-en-integrated compiler before KO support.
+        for ornaments, digest in (
+            (False, "3759303be1dcb37358a7f9c5d5ddd9d447a7e0df24918629c5409bb29aa74f3e"),
+            (True, "d1b9834199f52e8abc4a345944d48f9b51629ae39addd57ed951ec454408ccc0"),
+        ):
+            b, r = FontCompilerTests._font_fixture(ornaments=ornaments)
+            self.assertEqual(hashlib.sha256(compile_page(b, r).encode()).hexdigest(), digest)
+            with self.assertRaisesRegex(ContractError, "standalone"):
+                compile_fragment(b, r)
+
+
 if __name__ == "__main__":
     unittest.main()

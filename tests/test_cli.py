@@ -403,5 +403,278 @@ class ChoiceFrameTransportTests(unittest.TestCase):
             resolve_choice(b, typed, json.dumps({"choice_id": f.eligible_choice_ids[0]}))
 
 
+def _fonted_brief():
+    b = _brief()
+    b["constraints"]["font_pack"] = "en_fraunces_dm"
+    return b
+
+
+def _fonted_recipe():
+    r = _recipe()
+    r["theme"]["font_pair"] = "en_fraunces_dm"
+    return r
+
+
+class FontCustodyPureTests(unittest.TestCase):
+    def test_unselected_pack_never_reads_root_or_invents_receipt(self):
+        with patch("dmh.font_pack.verify_font_pack") as verify:
+            self.assertEqual(cli._font_payload(_brief(), None), ({}, None))
+            with self.assertRaisesRegex(ValueError, "requires an opted-in brief"):
+                cli._font_payload(_brief(), "/some/root")
+            verify.assert_not_called()
+
+    def test_payload_uses_only_returned_bytes_and_records_unobserved(self):
+        from dmh import font_pack as fp
+        raw = b"test stand-in, not a font"
+        items = tuple(fp.AssetBytes(fp.Asset("family/stand-in" + str(i) + ".ttf",
+                       len(raw), hashlib.sha256(raw).hexdigest()), raw) for i in range(5))
+        result = fp.PackCheck("verified_pack_bytes", "test double", items)
+        with patch.object(fp, "_REQUIRED", tuple(item.asset for item in items)), \
+                patch("dmh.font_pack.verify_font_pack", return_value=result) as verify:
+            files, record = cli._font_payload(_fonted_brief(), "/owner/pack")
+            self.assertEqual(files, {"fonts/" + item.asset.path: item.data for item in items})
+            self.assertEqual(record["pack_id"], fp.PACK_ID)
+            self.assertEqual(record["files"][0]["sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(record["browser_loaded"], "UNOBSERVED")
+            self.assertEqual(record["browser_glyphs"], "UNOBSERVED")
+            verify.assert_called_once_with(fp.PACK_ID, "/owner/pack", locale="en")
+        with patch("dmh.font_pack.verify_font_pack", return_value=fp.PackCheck("verified_pack_bytes", "partial", items[:1])):
+            with self.assertRaisesRegex(ValueError, "exact complete manifest"):
+                cli._font_payload(_fonted_brief(), "/owner/pack")
+        with patch("dmh.font_pack.verify_font_pack", return_value=fp.PackCheck("unavailable", "test unavailable")):
+            with self.assertRaisesRegex(ValueError, "local font pack unavailable"):
+                cli._font_payload(_fonted_brief(), "/owner/pack")
+
+    def test_unsupported_anchored_host_refuses(self):
+        with patch("dmh.font_pack._supports_anchored_open", return_value=False):
+            with self.assertRaisesRegex(ValueError, "anchored_local_read_unsupported"):
+                cli._font_payload(_fonted_brief(), "/owner/pack")
+
+
+class FontCustodyCLITests(unittest.TestCase):
+    setUp = CLITests.setUp
+    run_cli = CLITests.run_cli
+
+    def write_font_inputs(self):
+        self.brief.write_text(json.dumps(_fonted_brief()), encoding="utf-8")
+        self.recipe.write_text(json.dumps(_fonted_recipe()), encoding="utf-8")
+        return (self.brief.read_bytes(), self.recipe.read_bytes())
+
+    def fixture_pack(self):
+        from dmh import font_pack as fp
+        if not fp._supports_anchored_open():
+            self.skipTest("anchored POSIX reads unavailable")
+        pack = self.root / "local-font-pack"
+        paths, pins = {}, []
+        for i, original in enumerate(fp._REQUIRED):
+            raw = (str(i) + " small first-party custody stand-in, not actual font/license").encode()
+            p = pack / original.path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(raw)
+            paths[original.path] = raw
+            pins.append(fp.Asset(original.path, len(raw), hashlib.sha256(raw).hexdigest()))
+        (pack / "unrelated.txt").write_text("must not be copied", encoding="utf-8")
+        patcher = patch.object(fp, "_REQUIRED", tuple(pins))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return pack, paths
+
+    def build(self, root=None):
+        args = ["build", self.brief, self.recipe, "--out", self.out]
+        if root is not None:
+            args.extend(("--font-pack-root", root))
+        return self.run_cli(*args)
+
+    def check(self, mode="none"):
+        return self.run_cli("check", self.brief, self.recipe, "--page", self.out / "index.html", "--browser", mode)
+
+    def test_owner_root_required_before_plan_freeze_and_build(self):
+        self.write_font_inputs()
+        frame = self.root / "frame"
+        with patch("dmh.cli.plan") as planning, patch("dmh.cli.freeze_plan") as freezing:
+            rc, _ = self.run_cli("plan", self.brief)
+            self.assertEqual(rc, 2)
+            actor, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(actor), contextlib.redirect_stderr(err):
+                rc = cli.main(["freeze", str(self.brief), "--frame-out", str(frame)])
+            self.assertEqual(rc, 2)
+            self.assertEqual(actor.getvalue(), "")
+            self.assertIn("font pack unavailable", err.getvalue())
+            self.assertFalse(frame.exists())
+            planning.assert_not_called()
+            freezing.assert_not_called()
+        with patch("dmh.cli.compile_page") as compiler:
+            rc, _ = self.build()
+            self.assertEqual(rc, 2)
+            compiler.assert_not_called()
+        self.assertFalse(self.out.exists())
+
+    def test_extra_root_without_opt_in_refused(self):
+        self.brief.write_text(json.dumps(_brief()), encoding="utf-8")
+        self.recipe.write_text(json.dumps(_recipe()), encoding="utf-8")
+        with patch("dmh.font_pack.verify_font_pack") as verifier:
+            rc, _ = self.run_cli("plan", self.brief, "--font-pack-root", self.root)
+            self.assertEqual(rc, 2)
+            rc, _ = self.build(self.root)
+            self.assertEqual(rc, 2)
+            verifier.assert_not_called()
+        self.assertFalse(self.out.exists())
+
+    def test_opted_in_plan_freeze_resolve_no_root_disclosure_and_real_font_choice(self):
+        from dmh import font_pack as fp
+        before = self.write_font_inputs()
+        root, files = self.fixture_pack()
+        rc, plan_result = self.run_cli("plan", self.brief, "--font-pack-root", root)
+        self.assertEqual(rc, 0, plan_result)
+        choices = plan_result["choices"]
+        self.assertTrue(choices)
+        self.assertTrue(all(x["recipe"]["theme"]["font_pair"] == fp.PACK_ID for x in choices))
+        self.assertNotIn(str(root), json.dumps(plan_result))
+        frame = self.root / "frame"
+        rc, packet = self.run_cli("freeze", self.brief, "--frame-out", frame, "--font-pack-root", root)
+        self.assertEqual(rc, 0, packet)
+        self.assertNotIn(str(root), json.dumps(packet))
+        self.assertEqual(packet["theme_domains"]["font_pair"], [fp.PACK_ID])
+        self.assertTrue(packet["choices"])
+        # Resolution is about the frozen recipe, not actual pack availability.
+        # Remove an operator file after a successful frame; no I/O to the pack
+        # is needed to resolve and no presence claim can appear in the result.
+        first_path = next(iter(files))
+        (root / first_path).unlink()
+        response = self.root / "reply"
+        response.write_text(json.dumps({"choice_id": packet["choices"][0]["id"]}), encoding="utf-8")
+        candidate = self.root / "resolved"
+        with patch("dmh.font_pack.verify_font_pack") as verifier:
+            rc, result = self.run_cli("resolve", self.brief, frame, response, "--recipe-out", candidate)
+            verifier.assert_not_called()
+        self.assertEqual(rc, 0, result)
+        self.assertNotIn("fonts", result)
+        self.assertEqual(json.loads(candidate.read_bytes())["theme"]["font_pair"], fp.PACK_ID)
+        self.assertEqual(before, (self.brief.read_bytes(), self.recipe.read_bytes()))
+        rc, _ = self.build(root)
+        self.assertEqual(rc, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_build_check_copies_only_pins_notices_and_preserves_originals(self):
+        from dmh import font_pack as fp
+        source_before = self.write_font_inputs()
+        root, files = self.fixture_pack()
+        rc, result = self.build(root)
+        self.assertEqual(rc, 0, result)
+        record = json.loads((self.out / "receipt.json").read_bytes())
+        self.assertEqual(record["fonts"], result["fonts"])
+        self.assertEqual(record["fonts"]["pack_id"], fp.PACK_ID)
+        self.assertFalse(result["verified_delivery"])
+        self.assertEqual(record["fonts"]["browser_loaded"], "UNOBSERVED")
+        self.assertEqual(record["fonts"]["browser_glyphs"], "UNOBSERVED")
+        self.assertEqual(record["assets"], [])
+        self.assertEqual({str(p.relative_to(self.out)).replace("\\", "/")
+                          for p in self.out.rglob("*") if p.is_file()},
+                         {"index.html", "receipt.json"} | {"fonts/" + rel for rel in files})
+        for rel, raw in files.items():
+            self.assertEqual((self.out / "fonts" / rel).read_bytes(), raw)
+            self.assertEqual((root / rel).read_bytes(), raw)
+        self.assertEqual(source_before, (self.brief.read_bytes(), self.recipe.read_bytes()))
+        rc, checked = self.check()
+        self.assertEqual(rc, 3, checked)
+        self.assertEqual(checked["fonts"], record["fonts"])
+        self.assertEqual(checked["receipt"]["status"], "PASS")
+
+    def test_mutation_or_missing_notice_prevents_publication(self):
+        self.write_font_inputs()
+        root, files = self.fixture_pack()
+        notice = next(p for p in files if p.endswith("OFL.txt"))
+        (root / notice).unlink()
+        rc, _ = self.build(root)
+        self.assertEqual(rc, 2)
+        self.assertFalse(self.out.exists())
+        (root / notice).write_bytes(files[notice])
+        compile_page = cli.compile_page
+
+        def changed(*args):
+            html = compile_page(*args)
+            (root / notice).write_bytes(b"changed source notice")
+            return html
+
+        with patch("dmh.cli.compile_page", side_effect=changed):
+            rc, _ = self.build(root)
+        self.assertEqual(rc, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_failed_output_pack_recheck_cleans_owned_candidate_before_receipt(self):
+        from dmh import font_pack as fp
+        before = self.write_font_inputs()
+        root, files = self.fixture_pack()
+        verify = fp.verify_font_pack
+
+        def fail_output(pack_id, pack_root, *, locale):
+            if Path(pack_root) == self.out / "fonts":
+                return fp.PackCheck("unavailable", "simulated output readback refusal")
+            return verify(pack_id, pack_root, locale=locale)
+
+        with patch.object(fp, "verify_font_pack", side_effect=fail_output):
+            code, _ = self.build(root)
+        self.assertEqual(code, 2)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(any(p.name.startswith(".dmh-stage-") for p in self.root.iterdir()))
+        self.assertEqual(before, (self.brief.read_bytes(), self.recipe.read_bytes()))
+
+    def test_check_tampered_font_or_notice_or_receipt_refused_before_browser(self):
+        self.write_font_inputs()
+        root, files = self.fixture_pack()
+        code, result = self.build(root)
+        self.assertEqual(code, 0, result)
+        for rel, original in files.items():
+            p = self.out / "fonts" / rel
+            p.write_bytes(b"!" * len(original))
+            with self.subTest(rel=rel), patch("dmh.browser.browser_check") as browser:
+                code, _ = self.check("auto")
+                self.assertEqual(code, 2)
+                browser.assert_not_called()
+            p.write_bytes(original)
+        receipt = self.out / "receipt.json"
+        data = json.loads(receipt.read_bytes())
+        data["fonts"]["verified_pack_bytes"] = 1  # integer is not literal boolean evidence
+        receipt.write_text(json.dumps(data), encoding="utf-8")
+        rc, _ = self.check()
+        self.assertEqual(rc, 2)
+
+    def test_marker_stage_refuses_opt_in_without_changing_source(self):
+        from dmh.project import START_MARKER, END_MARKER
+        self.write_font_inputs()
+        source = self.root / "source.html"
+        raw = b"<!doctype html><html><body><div>" + START_MARKER + b"old" + END_MARKER + b"</div></body></html>"
+        source.write_bytes(raw)
+        with patch("dmh.cli.stage_project") as stage:
+            rc, result = self.run_cli("stage-region", self.brief, self.recipe, "--source", source,
+                                      "--expected-source-sha256", hashlib.sha256(raw).hexdigest(),
+                                      "--candidate-out", self.out)
+            stage.assert_not_called()
+        self.assertEqual(rc, 2)
+        self.assertIn("marker staging", result["error"])
+        self.assertFalse(self.out.exists())
+        self.assertEqual(source.read_bytes(), raw)
+
+    def test_actual_original_pack_integration_when_operator_supplies_it(self):
+        import os
+        from dmh import font_pack as fp
+        root = os.environ.get("DMH_TEST_FONT_PACK_ROOT")
+        if not root:
+            self.skipTest("optional operator-supplied exact original font pack")
+        self.write_font_inputs()
+        verified = fp.verify_font_pack(fp.PACK_ID, root, locale="en")
+        self.assertEqual(verified.status, "verified_pack_bytes", verified.reason)
+        code, result = self.build(root)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(len(result["fonts"]["files"]), 5)
+        self.assertEqual(sum(row["bytes"] for row in result["fonts"]["files"]), 193977)
+        for item in verified.files:
+            self.assertEqual((self.out / "fonts" / item.asset.path).read_bytes(), item.data)
+        rc, report = self.check()
+        self.assertEqual(rc, 3, report)
+        self.assertEqual(report["fonts"]["browser_loaded"], "UNOBSERVED")
+        self.assertEqual(report["fonts"]["browser_glyphs"], "UNOBSERVED")
+
+
 if __name__ == "__main__":
     unittest.main()

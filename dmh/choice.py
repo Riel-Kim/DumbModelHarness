@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from . import catalog
+from .palette_selection import validate_palette_selection
 from .contract import (
     ContractError, PALETTE_ROLES, _ADJACENT_KNOBS, _HERO_KNOBS,
     validate_brief, validate_recipe,
@@ -258,15 +259,24 @@ def _treatment_domains(plan, source_catalog):
 def _packet(brief, plan, source_catalog):
     """Lossless projection of the existing plan; no new candidate decisions."""
     header = {k: v for k, v in plan.items() if k != "choices"}
+    palette_selection = None
+    if "palette_selection" in header:
+        palette_selection = validate_palette_selection(brief, header["palette_selection"])
+        if canonical_bytes(palette_selection) != canonical_bytes(header["palette_selection"]):
+            raise ContractError("choice: palette selection is not normalized")
+        # The existing palettes table carries role maps once. Reconstruct the
+        # exact source-plan field in expand_packet_plan; do not duplicate it.
+        header["palette_selection"] = {k: v for k, v in palette_selection.items() if k != "palettes"}
     shared = {
         "recipe_schema": "dmh.recipe.v1",
         "action_ids": [a["id"] for a in brief["actions"]],
         "evidence_ids": [e["id"] for e in brief["evidence"]],
     }
+    selected_pack = brief["constraints"].get("font_pack")
     densities = {c["recipe"]["theme"]["density"] for c in plan["choices"]}
     if len(densities) == 1:
         shared["density"] = next(iter(densities))
-    palettes = {}
+    palettes = {} if palette_selection is None else palette_selection["palettes"]
     palette_ids = {}
     cards = []
     for item in plan["choices"]:
@@ -274,12 +284,18 @@ def _packet(brief, plan, source_catalog):
         if canonical_bytes(recipe) != canonical_bytes(item["recipe"]):
             raise ContractError("choice: plan recipe is not normalized")
         theme = recipe["theme"]
-        key = canonical_bytes(theme["palette"])
-        if key not in palette_ids:
-            pid = "palette" + str(len(palettes) + 1)
-            palette_ids[key] = pid
-            palettes[pid] = theme["palette"]
-        compact_theme = {"palette_id": palette_ids[key], "font_pair": theme["font_pair"]}
+        if palette_selection is None:
+            key = canonical_bytes(theme["palette"])
+            if key not in palette_ids:
+                pid = "palette" + str(len(palettes) + 1)
+                palette_ids[key] = pid
+                palettes[pid] = theme["palette"]
+            pid = palette_ids[key]
+        else:
+            pid = palette_selection["default_id"]
+            if theme["palette"] != palettes[pid]:
+                raise ContractError("choice: default palette differs from frozen selection")
+        compact_theme = {"palette_id": pid, "font_pair": theme["font_pair"]}
         if "density" not in shared:
             compact_theme["density"] = theme["density"]
         cards.append({
@@ -295,7 +311,8 @@ def _packet(brief, plan, source_catalog):
         "plan": header, "shared": shared, "palettes": palettes, "choices": cards,
         "knob_domains": _domains(brief, plan, source_catalog),
         "theme_domains": {
-            "font_pair": list(_FONT_PAIRS), "density": list(_DENSITIES),
+            "font_pair": [selected_pack] if selected_pack is not None else list(_FONT_PAIRS),
+            "density": list(_DENSITIES),
             "palette": "Partial existing role keys, #rrggbb; ink and muted on canvas and surface, "
                        "accent_ink on accent: each contrast at least 4.5:1.",
         },
@@ -307,6 +324,14 @@ def _packet(brief, plan, source_catalog):
             if cards else "No eligible choices; no response is admitted."
         ),
     }
+    if selected_pack is not None and cards:
+        packet["response"] += " The font pairing is fixed by the brief."
+    if palette_selection is not None:
+        del packet["theme_domains"]["palette"]
+        packet["theme_domains"]["palette_id"] = list(palette_selection["ids"])
+        if cards:
+            packet["response"] += (" Optional overrides.theme.palette_id selects one complete approved palette; "
+                                   "omit to retain the explicit default. Raw palette maps are not admitted.")
     treatment_domains = _treatment_domains(plan, source_catalog)
     if treatment_domains:
         packet["treatment_domains"] = treatment_domains
@@ -323,9 +348,32 @@ def expand_packet_plan(packet: dict) -> dict:
             raise ContractError("choice: unsupported packet schema")
         shared = packet["shared"]
         plan = dict(packet["plan"])
+        palette_selection = None
+        if "palette_selection" in plan:
+            selection_header = _fields(plan["palette_selection"], {
+                "schema", "brief_id", "brief_sha256", "default_id", "ids", "source",
+            })
+            ids = selection_header["ids"]
+            palettes = packet["palettes"]
+            domains = packet["theme_domains"]
+            if (
+                type(ids) is not list or not 0 < len(ids) <= 3
+                or any(type(k) is not str for k in ids) or len(set(ids)) != len(ids)
+                or type(palettes) is not dict or set(palettes) != set(ids)
+                or selection_header["schema"] != "dmh.palette_selection.v1"
+                or selection_header["brief_id"] != plan["brief_id"]
+                or selection_header["default_id"] not in ids
+                or type(domains) is not dict or domains.get("palette_id") != ids
+                or "palette" in domains
+            ):
+                raise ContractError("choice: malformed approved palette table")
+            palette_selection = {**selection_header, "palettes": palettes}
+            plan["palette_selection"] = palette_selection
         plan["choices"] = []
         for card in packet["choices"]:
             theme = card["theme"]
+            if palette_selection is not None and theme["palette_id"] != palette_selection["default_id"]:
+                raise ContractError("choice: compact card does not use the approved default palette")
             density = shared["density"] if "density" in shared else theme["density"]
             recipe = {
                 "schema": shared["recipe_schema"], "brief_id": plan["brief_id"],
@@ -347,18 +395,24 @@ def expand_packet_plan(packet: dict) -> dict:
 def freeze_plan(
     brief: dict, catalog_path: str | Path | None = None, *,
     eligible_choice_ids: list[str] | tuple[str, ...] | None = None,
+    palette_selection: dict | None = None,
 ) -> FrozenPlan:
     """Bind plan and packet before reveal; optional IDs are controller prequalification.
 
     The external owner-requirement evaluator, not this function or the actor,
     decides which IDs are eligible. Call only with the frozen applicable
     roster. Source plan stays private; actor sees only the filtered packet.
+    Optional palette selection must already bind externally approved IDs and
+    the brief/report identity; no extra cards and no implicit approval.
     """
     normalized = validate_brief(brief)
     path = catalog.DEFAULT_CATALOG if catalog_path is None else Path(catalog_path)
     before = _read_catalog_bytes(path)
     source = catalog.load_catalog(path)
-    full = catalog.plan(normalized, catalog_path=path)
+    if palette_selection is None:
+        full = catalog.plan(normalized, catalog_path=path)
+    else:
+        full = catalog.plan(normalized, catalog_path=path, palette_selection=palette_selection)
     # This detects changed observed input bytes during planning, not a signature
     # or an atomic snapshot against a concurrent replace-and-restore attacker.
     if _read_catalog_bytes(path) != before or _parse(before, catalog.MAX_CATALOG_BYTES) != source:
@@ -402,6 +456,27 @@ def _checked_frame(brief, frozen: FrozenPlan):
     expected, ids, mode = _eligible_projection(
         source_plan, None if frozen.eligibility_mode == "all" else frozen.eligible_choice_ids,
     )
+    selected_pack = normalized["constraints"].get("font_pack")
+    if selected_pack is not None:
+        try:
+            fixed_pair = (
+                packet["theme_domains"]["font_pair"] == [selected_pack]
+                and all(c["recipe"]["theme"]["font_pair"] == selected_pack
+                        for c in source_plan["choices"])
+            )
+        except (KeyError, TypeError, IndexError) as exc:
+            raise ContractError("choice: malformed frozen font pairing") from exc
+        if not fixed_pair:
+            raise ContractError("choice: frozen font pairing differs from the brief")
+    if "palette_selection" in source_plan:
+        selection = validate_palette_selection(normalized, source_plan["palette_selection"])
+        try:
+            defaults_match = all(c["recipe"]["theme"]["palette"] == selection["palettes"][selection["default_id"]]
+                                 for c in source_plan["choices"])
+        except (KeyError, TypeError, IndexError) as exc:
+            raise ContractError("choice: malformed frozen palette recipes") from exc
+        if canonical_bytes(selection) != canonical_bytes(source_plan["palette_selection"]) or not defaults_match:
+            raise ContractError("choice: frozen palette selection/default mismatch")
     if (
         ids != frozen.eligible_choice_ids or mode != frozen.eligibility_mode
         or canonical_bytes(expected) != frozen.plan_bytes
@@ -484,12 +559,23 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
                 if name not in matches[0]["knobs"] or not _within(value, domain[name]):
                     raise ContractError("choice: out-of-domain ornament knob")
                 matches[0]["knobs"][name] = value
-    theme = _fields(overrides.get("theme", {}), set(), {"font_pair", "density", "palette"})
-    for key in ("font_pair", "density"):
-        if key in theme:
-            base["theme"][key] = theme[key]
-    partial = _fields(theme.get("palette", {}), set(), set(PALETTE_ROLES))
-    base["theme"]["palette"].update(partial)
+    if "palette_selection" in plan:
+        selection = plan["palette_selection"]
+        theme = _fields(overrides.get("theme", {}), set(), {"font_pair", "density", "palette_id"})
+        for key in ("font_pair", "density"):
+            if key in theme:
+                base["theme"][key] = theme[key]
+        pid = theme.get("palette_id", selection["default_id"])
+        if type(pid) is not str or pid not in selection["ids"]:
+            raise ContractError("choice: unknown or unapproved palette ID")
+        base["theme"]["palette"] = dict(selection["palettes"][pid])
+    else:
+        theme = _fields(overrides.get("theme", {}), set(), {"font_pair", "density", "palette"})
+        for key in ("font_pair", "density"):
+            if key in theme:
+                base["theme"][key] = theme[key]
+        partial = _fields(theme.get("palette", {}), set(), set(PALETTE_ROLES))
+        base["theme"]["palette"].update(partial)
     # Full shared contract validates all types, exact roles/order, bounds and
     # palette contrast. No actor-supplied URLs, CSS, media swaps or new claims.
     result = validate_recipe(base, brief)
