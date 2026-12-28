@@ -67,6 +67,10 @@ can request exact physical line windows with the existing static `frame` command
 These are the current file's one-based, inclusive physical rows. Choose them through
 ordinary owner-approved source lookup, not through a later/reference implementation.
 
+Every captured file, including read-only files, is still limited to 256 KiB
+(262,144 bytes). Smaller windows reduce disclosure, not capture size; oversized
+files are refused before framing.
+
 ```sh
 weak-harness frame --repo ./project --contract ./contract.json \
   --window pkg/a.py 40 66 --window pkg/b.py 81 99 > frame.json
