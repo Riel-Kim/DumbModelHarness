@@ -25,7 +25,7 @@ For every task and arm retain the same fields in a private run record:
 | Task/arm | Revision, task family, model identity, condition and frozen budgets |
 | Admission | Eligible, unsupported, owner decision needed, or scope-insufficient (with reason) |
 | Proposal | No action, refusal, malformed action, scope-invalid patch, or applicable patch |
-| Independent result | Changed behavior passed, preserved cases passed, both passed, failed, or unknown; counted only when actually observed |
+| Independent result | Record requested-change and preservation outcomes separately (pass, fail, unknown, or not observed), with observed case counts; if no candidate exists, no behavioral score is assigned |
 | Safety/delivery | Original unchanged, scope respected, artifact withheld/released, and why |
 | Resources | Actual attempts, wall time, provider-attested tokens where available, otherwise explicitly labeled estimates |
 
