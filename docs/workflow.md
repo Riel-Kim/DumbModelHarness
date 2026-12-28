@@ -86,6 +86,6 @@ The controller selects the profile, not the actor. At most one atomic text/galle
 
 The gallery-only `catalog_profile` header binds the source even after narrowing the offered IDs or rejecting the pair. Repeat the profile and requirements on resolve, including for an ordinary sibling. Exact installed extension/base bytes are rechecked around publication. Regenerate private pre-header gallery frames; ordinary and mixed frames are unchanged. The rail is never enabled by default. The flag is mutually exclusive with the plan-only `--catalog` path.
 
-This profile is standalone only: marker staging and [local repair](repair.md) are held, including repair of an ordinary-only subset of a gallery-profile frame. A successful build and common static check do not establish actual source visibility or visual quality; `check --browser none` returns 3 for unobserved rendering.
+The paired rail recipe is standalone-only: marker staging refuses it. Ordinary recipes retain their existing marker-staging restrictions. [Local repair](repair.md) is held for every gallery-profile frame, including an ordinary-only subset. A successful build and common static check do not establish actual source visibility or visual quality; `check --browser none` returns 3 for unobserved rendering.
 
 The canonical checker (`check`) is complementary to the common evaluator. Actual native browser results depend on an already available supported renderer; missing or incomplete runtime observation remains unobserved, while an observed failed predicate is a failure.
