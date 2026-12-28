@@ -72,6 +72,13 @@ def _variables(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
             ("--dmh-panorama-wrap", _percent(hk["wrap_width"])),
             ("--dmh-panorama-gap", _number(hk["intro_gap_px"]) + "px"),
         ]
+    elif hero["layout"] == "intro_gallery_rail":
+        # Both regions read this single validated fraction and its complement.
+        rail = hk["rail_ratio"]
+        properties += [
+            ("--dmh-rail-lead-fr", _number(rail * 100) + "fr"),
+            ("--dmh-rail-main-fr", _number((1 - rail) * 100) + "fr"),
+        ]
     else:
         lead = hk["lead_weight"]
         properties += [
@@ -89,6 +96,10 @@ def _variables(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
             ("--dmh-ledger-value-fr", _number(1 - ak["label_weight"]) + "fr"),
             ("--dmh-row-pad", _number(ak["row_pad_px"]) + "px"),
         ]
+    elif adjacent["layout"] == "intro_gallery_rail":
+        # The paired gallery has exactly three equal records and shares the
+        # hero's rail tokens; no independently editable adjacent geometry.
+        pass
     elif adjacent["layout"] == "evidence_grid" and adjacent["variant"] == "mixed":
         # Per-row track count and any singleton image ratio are derived from
         # the exact ordered role roster below, not additional actor knobs.
@@ -684,6 +695,168 @@ _PANORAMA_CSS = """
 # Contiguous same-modality runs are broken into exact-size rows; singleton
 # media is a whole-image editorial split, singleton text a compact reading
 # rail. No absent image slot, placeholder, reordering or invented content.
+_INTRO_GALLERY_RAIL_CSS = """
+/* Shared text-only introduction and full-source three-record gallery. */
+[data-dmh-root].dmh-intro-gallery-rail {
+  --dmh-rail-inset:clamp(24px,4.2vw,64px);
+  --dmh-rail-pad:clamp(20px,2.5vw,38px);
+  --dmh-rail-top:clamp(52px,6vw,86px);
+  --dmh-rail-bottom:clamp(40px,4.2vw,58px);
+  --dmh-rail-proof-top:clamp(30px,3.5vw,48px);
+  --dmh-rail-proof-bottom:clamp(44px,5.2vw,76px);
+  display:flex;
+  flex-direction:column;
+  min-height:100vh;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail,
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail {
+  padding:0 var(--dmh-rail-inset);
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail {
+  background:var(--dmh-canvas);
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail {
+  background:var(--dmh-surface);
+  border-block-start:1px solid var(--dmh-border);
+  flex:1 0 auto;
+  display:flex;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail .dmh-inner,
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-inner {
+  display:grid;
+  grid-template-columns:minmax(0,var(--dmh-rail-lead-fr)) minmax(0,var(--dmh-rail-main-fr));
+  align-items:stretch;
+  gap:0;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-rail-copy {
+  min-width:0;
+  border-inline-end:1px solid var(--dmh-border);
+  padding-inline-end:var(--dmh-rail-pad);
+  margin:0;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail .dmh-rail-copy {
+  padding-block:var(--dmh-rail-top) var(--dmh-rail-bottom);
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail h1 {
+  font-size:clamp(3rem,4.55vw,4.1rem);
+  text-wrap:balance;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-rail-decision {
+  min-width:0;
+  padding:var(--dmh-rail-top) 0 var(--dmh-rail-bottom) var(--dmh-rail-pad);
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:16px;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-rail-decision .dmh-lead {
+  font-size:clamp(1.075rem,1.85vw,1.55rem);
+  line-height:1.5;
+  max-width:36ch;
+  color:var(--dmh-ink);
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-rail-decision .dmh-actions {
+  margin-block-start:0;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-rail-copy {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:flex-start;
+  gap:16px;
+  padding-block:var(--dmh-rail-proof-top) var(--dmh-rail-proof-bottom);
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail h2 {
+  font-size:clamp(1.95rem,3.2vw,2.75rem);
+  text-wrap:pretty;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-adjacent-lead {
+  max-width:32ch;
+  line-height:1.65;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-grid {
+  min-width:0;
+  padding:var(--dmh-rail-proof-top) 0 var(--dmh-rail-proof-bottom) var(--dmh-rail-pad);
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:clamp(16px,1.8vw,24px);
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence {
+  gap:15px;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-media {
+  display:grid;
+  align-items:center;
+  aspect-ratio:.9;
+  background:var(--dmh-surface);
+  outline:0;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-media img {
+  display:block;
+  width:100%;
+  height:auto;
+  max-width:100%;
+  object-fit:contain;
+  outline:1px solid var(--dmh-border);
+  outline-offset:-1px;
+}
+[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-copy {
+  padding:0 0 12px;
+  gap:6px;
+}
+@media (min-width:1061px) {
+  [data-dmh-root].dmh-intro-gallery-rail[lang="en"].dmh-font-en-fraunces-dm .dmh-hero-intro-gallery-rail h1 {
+    font-size:clamp(2.65rem,4.1vw,3.5rem);
+  }
+}
+@media (max-width:1060px) {
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail .dmh-inner,
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-inner {
+    grid-template-columns:minmax(0,1fr);
+    gap:0;
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-rail-copy {
+    border-inline-end:0;
+    padding-inline-end:0;
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail .dmh-rail-copy {
+    padding-block:clamp(48px,6vw,68px) 0;
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail h1 {
+    max-width:15ch;
+    font-size:clamp(2.55rem,6.5vw,4.35rem);
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-rail-decision {
+    padding:24px 0 clamp(32px,4.8vw,48px);
+    gap:14px;
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-rail-copy {
+    padding-block:clamp(32px,4.8vw,44px) 24px;
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-grid {
+    padding-inline-start:0;
+    padding-block-start:0;
+  }
+}
+@media (max-width:740px) {
+  [data-dmh-root].dmh-intro-gallery-rail {
+    --dmh-rail-inset:clamp(18px,5.4vw,28px);
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-hero-intro-gallery-rail h1 {
+    max-width:100%;
+    font-size:clamp(2.3rem,9.2vw,3.7rem);
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-grid {
+    grid-template-columns:minmax(0,1fr);
+    gap:26px;
+  }
+  [data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-media {
+    aspect-ratio:auto;
+  }
+}
+"""
+
+
 _MIXED_GRID_CSS = """
 [data-dmh-root] .dmh-mixed-grid {
   display:grid;
@@ -1373,6 +1546,19 @@ def _hero(brief: dict[str, Any], recipe: dict[str, Any],
     layout, variant = role["layout"], role["variant"]
     if layout == "intro_panorama":
         return _panorama(brief, recipe, assets)
+    if layout == "intro_gallery_rail":
+        class_name = (
+            "dmh-hero dmh-hero-intro-gallery-rail dmh-variant-text"
+            + _treatment_classes(recipe, "hero")
+        )
+        return (
+            f'<section id="dmh-hero" class="{class_name}" data-role="hero" '
+            'aria-labelledby="dmh-title"><div class="dmh-inner">'
+            '<header class="dmh-rail-copy">' + _headline(brief, recipe)
+            + '</header><div class="dmh-rail-decision">'
+            + _paragraph(brief["copy"]["lead"], "dmh-lead", "lead")
+            + _actions(brief, recipe) + "</div></div></section>"
+        )
     align = role["knobs"]["content_align"]
     class_name = (
         'dmh-hero dmh-hero-' + layout.replace("_", "-")
@@ -1484,8 +1670,11 @@ def _adjacent(brief: dict[str, Any], recipe: dict[str, Any],
     evidence = {item["id"]: item for item in brief["evidence"]}
     items = [evidence[item_id] for item_id in role["evidence_ids"]]
     copy = brief["copy"]
+    intro_class = "dmh-adjacent-intro"
+    if layout == "intro_gallery_rail":
+        intro_class += " dmh-rail-copy"
     intro = (
-        '<header class="dmh-adjacent-intro">'
+        f'<header class="{intro_class}">'
         f'<h2 id="dmh-adjacent-title" data-role="adjacent-heading">{_e(copy["adjacent_heading"])}</h2>'
         + _paragraph(copy["adjacent_lead"], "dmh-adjacent-lead", "adjacent-lead")
         + "</header>"
@@ -1495,7 +1684,11 @@ def _adjacent(brief: dict[str, Any], recipe: dict[str, Any],
         + ' dmh-variant-' + variant
         + _treatment_classes(recipe, "adjacent")
     )
-    if layout == "evidence_grid" and variant == "mixed":
+    if layout == "intro_gallery_rail":
+        group = '<div class="dmh-evidence-grid">' + "".join(
+            _evidence(item, variant, layout, assets) for item in items
+        ) + "</div>"
+    elif layout == "evidence_grid" and variant == "mixed":
         group = _mixed_grid(items, role, assets)
     elif layout == "evidence_grid":
         if role["knobs"]["feature_weight"] > 1 and len(items) > 1:
@@ -1537,6 +1730,8 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     variables = _variables(brief, recipe)
     theme = recipe["theme"]
     class_name = f'dmh-density-{theme["density"]} dmh-font-{theme["font_pair"].replace("_", "-")}'
+    if recipe["hero"]["layout"] == "intro_gallery_rail":
+        class_name += " dmh-intro-gallery-rail"
     assets = {asset["id"]: asset for asset in brief["assets"]}
     # Root tokens contain only validated colors, numeric values, and compiler
     # selected font stacks. HTML escape attributes even though values are
@@ -1561,6 +1756,16 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     selected_pack = brief["constraints"].get("font_pack")
     if selected_pack is not None:
         stylesheet += _font_role_css(selected_pack)
+    if recipe["hero"]["layout"] == "intro_gallery_rail":
+        # The tallest full-width selected image determines a shared band.
+        # Round the aspect downward to hundredths with integer arithmetic,
+        # so the band never becomes shorter than any selected natural image.
+        # The validated gallery profile already bounds every ratio .90–1.78.
+        band = min(100 * assets[item["asset_id"]]["width"]
+                   // assets[item["asset_id"]]["height"] for item in brief["evidence"])
+        stylesheet += (_INTRO_GALLERY_RAIL_CSS if band == 90 else
+                       _INTRO_GALLERY_RAIL_CSS.replace(
+                           "aspect-ratio:.9;", "aspect-ratio:" + _number(band / 100) + ";", 1))
     return "<style>\n" + stylesheet + "\n</style>\n" + root
 
 
@@ -1568,6 +1773,8 @@ def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     """Compile only a scoped region; caller owns any authorized patching."""
     brief = validate_brief(brief)
     recipe = validate_recipe(recipe, brief)
+    if recipe["hero"]["layout"] == "intro_gallery_rail":
+        raise ContractError("intro gallery rail requires a standalone compiled page")
     if (recipe["adjacent"]["layout"] == "evidence_grid"
             and recipe["adjacent"]["variant"] == "mixed"):
         raise ContractError("mixed evidence grid requires a standalone compiled page")

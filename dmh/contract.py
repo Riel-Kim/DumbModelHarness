@@ -356,6 +356,7 @@ _HERO_KNOBS = {
         "wrap_width": ("number", 0.84, 0.94, 0.90),
         "intro_gap_px": ("integer", 24, 64, 36),
     },
+    "intro_gallery_rail": {"rail_ratio": ("number", 0.34, 0.34, 0.34)},
 }
 _ADJACENT_KNOBS = {
     "ruled_ledger": {
@@ -371,6 +372,7 @@ _ADJACENT_KNOBS = {
         "lead_weight": ("number", 0.40, 0.60, 0.50),
         "gap_w": ("number", 0.025, 0.085, 0.04),
     },
+    "intro_gallery_rail": {},
 }
 
 
@@ -408,6 +410,27 @@ def _exact_ids(raw: Any, where: str, expected: list[str]) -> list[str]:
     return supplied
 
 
+def gallery_rail_brief_eligible(brief: dict[str, Any]) -> bool:
+    """Structural profile gate on a validated brief, not actual source visibility."""
+    constraints = brief["constraints"]
+    copy = brief["copy"]
+    actions = brief["actions"]
+    evidence = brief["evidence"]
+    if (constraints["allow_media"] is not True or constraints.get("allow_ornament") is not False
+            or constraints.get("font_pack") != {"en": "en_fraunces_dm", "ko": "ko_wanted_variable"}[brief["locale"]]
+            or "hero_subject_label" in copy
+            or any(not copy[k].strip() for k in ("headline", "lead", "adjacent_heading", "adjacent_lead"))
+            or len(actions) != 1 or actions[0]["href"] != "#dmh-adjacent"
+            or len(evidence) != 3):
+        return False
+    assets = {a["id"]: a for a in brief["assets"]}
+    selected = [e["asset_id"] for e in evidence]
+    if len(set(selected)) != 3 or any(aid not in assets for aid in selected):
+        return False
+    return all(a["alt"].strip() and 10 * a["width"] >= 9 * a["height"]
+               and 50 * a["width"] <= 89 * a["height"] for a in (assets[aid] for aid in selected))
+
+
 def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, Any]:
     """Admit a recipe against the complete supplied brief without mutating either."""
     b = validate_brief(brief)
@@ -429,6 +452,9 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
     hero_variant = _enum(h["variant"], {"text", "image", "facts", "ornament"}, "recipe.hero.variant")
     if hero_layout == "intro_panorama" and hero_variant != "image":
         _error("recipe.hero.variant", "intro_panorama requires an actual wide image")
+    if hero_layout == "intro_gallery_rail" and (
+            hero_variant != "text" or not gallery_rail_brief_eligible(b)):
+        _error("recipe.hero.layout", "gallery rail requires the exact text-hero, three-image structural profile")
     if hero_variant == "ornament" and not b["constraints"].get("allow_ornament", False):
         _error("recipe.hero.variant", "native ornament requires explicit brief permission")
     hero_media = h["media_id"]
@@ -481,7 +507,11 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
     variants = {"text", "facts"} if adjacent_layout == "ruled_ledger" else {"text", "image", "facts"}
     if adjacent_layout == "evidence_grid":
         variants |= {"mixed"}
+    if adjacent_layout == "intro_gallery_rail":
+        variants = {"image"}
     adjacent_variant = _enum(adj["variant"], variants, "recipe.adjacent.variant")
+    if (hero_layout == "intro_gallery_rail") != (adjacent_layout == "intro_gallery_rail"):
+        _error("recipe.adjacent.layout", "intro gallery rail requires the matched two-region pair")
     if not roster:
         if adjacent_layout != "split" or adjacent_variant != "text":
             _error("recipe.adjacent", "this layout/variant requires supplied evidence")
@@ -544,6 +574,8 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
         "density": _enum(th["density"], {"calm", "regular", "compact"}, "recipe.theme.density"),
     }
 
+    if hero_layout == "intro_gallery_rail" and theme["density"] != "calm":
+        _error("recipe.theme.density", "the first gallery rail profile has fixed calm density")
     treatments: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for i, raw in enumerate(_array(r["treatments"], "recipe.treatments", 8)):
@@ -576,6 +608,10 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
         treatments.append({"id": tid, "target": target, "knobs": knobs})
     if hero_variant == "ornament" and ("semantic_ornament", "hero") not in seen:
         _error("recipe.treatments", "hero ornament requires exactly one semantic_ornament treatment")
+    if hero_layout == "intro_gallery_rail" and treatments != [
+            {"id": "editorial_type", "target": "hero", "knobs": {}},
+            {"id": "subject_slot", "target": "adjacent", "knobs": {}}]:
+        _error("recipe.treatments", "gallery rail requires its exact ordered two treatments")
 
     return {
         "schema": schema, "brief_id": brief_id,

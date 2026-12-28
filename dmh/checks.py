@@ -517,6 +517,182 @@ def _subject_label_check(page, hero, brief, recipe, errors):
         errors.append(_issue("subject_label_count", "unexpected extra or missing subject-label text", "hero"))
 
 
+def _rail_check(page, hero, adjacent, brief, recipe, entries, assets, font_node, errors, warnings):
+    """Source-only paired rail and actual semantic image-role declarations.
+
+    This producer profile names its generated containers. It is not the
+    marker-free common evaluator and does not resolve CSS or measure layout.
+    """
+    rail = recipe["hero"]["layout"] == "intro_gallery_rail"
+    root_class = "dmh-intro-gallery-rail"
+    hero_class = "dmh-hero-intro-gallery-rail"
+    adjacent_class = "dmh-adjacent-intro-gallery-rail"
+
+    def classes(node):
+        return (node.attrs.get("class") or "").split()
+
+    found = {name: [] for name in (root_class, hero_class, adjacent_class)}
+    for node in page.nodes:
+        for name in classes(node):
+            if name in found:
+                found[name].append(node)
+    marked = list(found.values())
+    if not rail:
+        if any(marked):
+            errors.append(_issue("rail_pair_scope", "rail markers require the explicit paired recipe"))
+        return
+    warnings.append(_issue("rail_declarations_only",
+        "paired structure and contain declarations only; tracks, image visibility, cropping and geometry are unobserved"))
+    roots = [n for n in page.nodes if "data-dmh-root" in n.attrs]
+    if (len(roots) != 1 or marked != [roots, [hero], [adjacent]]
+            or roots[0].tag != "main" or roots[0].hidden
+            or roots[0].parent.tag != "body" or roots[0].parent.parent.tag != "html"
+            or roots[0].parent.parent.parent is not page.root
+            or roots[0].children != [hero, adjacent]):
+        errors.append(_issue("rail_pair_scope", "expected one standalone rail root and its two ordered region sections"))
+        return
+    root = roots[0]
+    if (hero.tag != "section" or adjacent.tag != "section"
+            or "dmh-variant-text" not in classes(hero)
+            or "dmh-variant-image" not in classes(adjacent)):
+        errors.append(_issue("rail_pair_scope", "rail regions must have their paired text/image declarations"))
+
+    def inner_pair(region, left_class, right_class):
+        if len(region.children) != 1:
+            return None
+        inner = region.children[0]
+        if "dmh-inner" not in classes(inner) or len(inner.children) != 2:
+            return None
+        left, right = inner.children
+        if (left.hidden or right.hidden or left.tag != "header" or right.tag != "div"
+                or left_class not in classes(left) or right_class not in classes(right)):
+            return None
+        return left, right
+
+    claim = inner_pair(hero, "dmh-rail-copy", "dmh-rail-decision")
+    gallery = inner_pair(adjacent, "dmh-rail-copy", "dmh-evidence-grid")
+    if claim is None or gallery is None:
+        errors.append(_issue("rail_pair_scope", "expected both rail/reading lane pairs"))
+        return
+    def one_lane_lead(lane, role, literal, other):
+        # The producer's dedicated paragraph is the lead. A different
+        # independently checked role (CTA/H2) may have the same approved text.
+        # Keep duplicate/unassociated lead text and extra role markers invalid.
+        marked_leads = [n for n in page.nodes if n.attrs.get("data-role") == role]
+        if len(marked_leads) != 1:
+            return False
+        lead = marked_leads[0]
+        return (lead.tag == "p" and not lead.hidden and _inside(lead, lane)
+                and lead.visible_text() == _normal(literal)
+                and all(_inside(unit, lead) or _inside(unit, other)
+                        for unit in _match_units(lane, literal)))
+
+    actions = [n for n in _walk(claim[1]) if n.tag == "a" and not n.hidden]
+    headings = [n for n in _walk(gallery[0]) if not n.hidden and _heading_level(n) == 2]
+    if (len([n for n in _walk(claim[0]) if not n.hidden and _heading_level(n) == 1]) != 1
+            or any(n.tag == "a" for n in _walk(claim[0]))
+            or len(actions) != 1
+            or not one_lane_lead(claim[1], "lead", brief["copy"]["lead"], actions[0])
+            or len(headings) != 1
+            or not one_lane_lead(gallery[0], "adjacent-lead", brief["copy"]["adjacent_lead"], headings[0])):
+        errors.append(_issue("rail_pair_scope", "hero claim/action or adjacent introduction is in the wrong rail lane"))
+
+    records = [n for n in page.nodes
+               if n.attrs.get("data-role") == "evidence" or "data-evidence-id" in n.attrs]
+    images = [n for n in page.nodes if n.tag == "img"
+              or n.attrs.get("data-role") == "image" or "data-asset-id" in n.attrs]
+    if (len(records) != 3 or records != gallery[1].children
+            or [n.attrs.get("data-evidence-id") for n in records] != [e["id"] for e in entries]
+            or any(n.tag != "article" or n.hidden or n.attrs.get("data-role") != "evidence" for n in records)):
+        errors.append(_issue("rail_evidence_roster", "expected exactly the three ordered evidence articles", "adjacent"))
+    figures = [n for n in page.nodes if n.attrs.get("data-role") in ("evidence-media", "hero-media")]
+    if (len(images) != 3 or figures != [n.parent for n in images]
+            or any(n.tag != "img" or n.hidden or not _inside(n, gallery[1]) for n in images)):
+        errors.append(_issue("rail_media_scope", "rail images must appear only in the three visible gallery records"))
+    if len(records) == len(images) == 3:
+        for entry, record, image in zip(entries, records, images):
+            asset = assets[entry["asset_id"]]
+            figure = image.parent
+            wanted = {"data-role": "image", "data-asset-id": asset["id"],
+                      "src": asset["path"], "alt": asset["alt"],
+                      "width": str(asset["width"]), "height": str(asset["height"])}
+            if (figure.tag != "figure" or figure.parent is not record
+                    or figure.attrs.get("data-role") != "evidence-media"
+                    or "dmh-evidence-media" not in classes(figure) or figure.children != [image]
+                    or any(image.attrs.get(k) != v for k, v in wanted.items())):
+                errors.append(_issue("rail_image_role", "image identity or declared intrinsic dimensions differ from its evidence role", "adjacent"))
+            for field in ("title", "body", "label"):
+                literal = _normal(entry.get(field, ""))
+                units = [n for n in _walk(record) if n.attrs.get("data-role") == "evidence-" + field]
+                if (len(units) != int(bool(literal))
+                        or any(n.hidden or n.visible_text() != literal for n in units)):
+                    errors.append(_issue("rail_evidence_roster", "evidence text role differs from its locked record", "adjacent"))
+
+    # Source declarations from the canonical producer, not a CSS cascade
+    # simulation. Recognize the dedicated rule and explicit fit overrides;
+    # other rendered geometry and actual source visibility remain unobserved.
+    styles = []
+    inline = []
+    for node in page.nodes:
+        if node is not font_node and node.tag == "style":
+            styles.append(re.sub(r"/\*.*?\*/", "", "".join(part for part in node.parts
+                                                          if isinstance(part, str)), flags=re.S))
+        if node.attrs.get("style"):
+            inline.append(re.sub(r"/\*.*?\*/", "", node.attrs["style"], flags=re.S))
+    selector = "[data-dmh-root].dmh-intro-gallery-rail .dmh-adjacent-intro-gallery-rail .dmh-evidence-media img"
+    css = "\n".join(styles)
+    rules = re.findall(re.escape(selector) + r"\s*\{([^{}]*)\}", css)
+
+    def values(text, key):
+        return [v.strip() for v in re.findall(r"(?:^|[;{])\s*" + re.escape(key)
+                                                + r"\s*:\s*([^;}]+)", text,
+                                                flags=0 if key.startswith("--") else re.I)]
+
+    tokens = root.attrs.get("style") or ""
+    if (values(tokens, "--dmh-rail-lead-fr") != ["34fr"]
+            or values(tokens, "--dmh-rail-main-fr") != ["66fr"]):
+        errors.append(_issue("rail_pair_scope", "expected the one fixed shared 34/66 source track declaration"))
+    # The band is derived from the shortest admissible aspect (rounded
+    # down in integer hundredths), never a recipe knob or file observation.
+    # Verify the two known source rules and their scope, not general CSS.
+    hundredths = min(100 * assets[e["asset_id"]]["width"] // assets[e["asset_id"]]["height"]
+                     for e in entries)
+    expected_band = (".9" if hundredths == 90 else
+                     f"{hundredths // 100}.{hundredths % 100:02d}".rstrip("0").rstrip("."))
+    band_rules = list(re.finditer(re.escape(selector.removesuffix(" img"))
+                                  + r"\s*\{([^{}]*)\}", css))
+
+    def narrow_rule(match):
+        prefix = css[:match.start()]
+        header = "@media (max-width:740px) {"
+        start = prefix.rfind(header)
+        if start < 0:
+            return False
+        depth = 1
+        for ch in prefix[start + len(header):]:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return False  # that narrow source block already closed
+        return depth == 1
+
+    if (len(band_rules) != 2
+            or css[:band_rules[0].start()].count("{") != css[:band_rules[0].start()].count("}")
+            or values(band_rules[0].group(1), "aspect-ratio") != [expected_band]
+            or not narrow_rule(band_rules[1])
+            or values(band_rules[1].group(1), "aspect-ratio") != ["auto"]
+            or any(values(n.attrs.get("style") or "", "aspect-ratio") for n in figures)):
+        errors.append(_issue("rail_band_declaration", "expected one derived gallery band and narrow intrinsic declaration", "adjacent"))
+    if (len(rules) != 1
+            or any(values(rules[0], key) != [value] for key, value in
+                   (("width", "100%"), ("height", "auto"), ("max-width", "100%"), ("object-fit", "contain")))
+            or any(value.lower() != "contain" for style in styles + inline
+                   for value in values(style, "object-fit"))):
+        errors.append(_issue("rail_contain_declaration", "expected dedicated natural-size contain declarations without a conflicting explicit fit", "adjacent"))
+
+
 def static_check(brief, recipe, html):
     """Check actual markup against locked roles; success is static only."""
     errors, warnings = [], []
@@ -632,7 +808,9 @@ def static_check(brief, recipe, html):
                 errors.append(_issue("style_resource", "stylesheet imports not supported", role))
             for match in _CSS_URL.finditer(style):
                 url = (match.group(2) if match.group(1) else match.group(3)).strip()
-                if variant == "mixed" and url in paths:
+                if recipe["hero"]["layout"] == "intro_gallery_rail":
+                    errors.append(_issue("rail_media_scope", "rail gallery images must be semantic img elements", role))
+                elif variant == "mixed" and url in paths:
                     errors.append(_issue("mixed_media_scope", "mixed role images must be semantic img elements", role))
                 elif url not in paths and not (url.startswith("#") and len(ids.get(url[1:], [])) == 1):
                     errors.append(_issue("style_resource", "stylesheet resource not declared locally", role))
@@ -710,6 +888,7 @@ def static_check(brief, recipe, html):
                 break
 
     _subject_label_check(page, hero, brief, recipe, errors)
+    _rail_check(page, hero, adjacent, brief, recipe, entries, assets, font_node, errors, warnings)
 
     # The locked content slots above are hard checks.  Unmapped authored
     # prose is only a review warning, not a purported factuality classifier.

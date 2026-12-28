@@ -1,0 +1,49 @@
+{
+  "schema": "dmh.catalog.intro_gallery_rail_extension.v1",
+  "base_sha256": "2b52881bdd44344873bff05c11c1abdad85a2e659bb8a3baeff09cf30ed809d6",
+  "regions": {
+    "hero": [
+      {
+        "layout": "intro_gallery_rail",
+        "variants": [
+          "text"
+        ],
+        "evidence_ids": [
+          "L1.05",
+          "L3-01",
+          "L3-09"
+        ],
+        "observed": [
+          "Matched reading rail and separate protected claim/decision planes; the adjacent section continues the same rail.",
+          "Only the measured fixed first-slice ratio is admitted; actual device and visual observation remain separate."
+        ],
+        "params": {
+          "rail_ratio": {
+            "unit": "ratio",
+            "min": 0.34,
+            "max": 0.34,
+            "default": 0.34
+          }
+        }
+      }
+    ],
+    "adjacent": [
+      {
+        "layout": "intro_gallery_rail",
+        "variants": [
+          "image"
+        ],
+        "evidence_ids": [
+          "L1.05",
+          "L3-01",
+          "L3-10"
+        ],
+        "observed": [
+          "Three ordered independent whole-source records in a matched shared rail; aligned caption rhythm with no cropped or reordered source.",
+          "Only the exact paired topology is implemented; actual full source visibility and craft require observation."
+        ],
+        "params": {}
+      }
+    ]
+  }
+}

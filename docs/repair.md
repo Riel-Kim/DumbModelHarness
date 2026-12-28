@@ -2,6 +2,8 @@
 
 The local repair commands run a small explicit attempt loop over already approved and frozen choices. They do not call a model, install or launch an alternative renderer, run arbitrary supplied HTML, apply a candidate to an original project, or authorize new resources. The operator supplies each bounded actor response separately.
 
+The explicit intro/gallery profile is not supported by local repair, even if its frozen roster contains only ordinary alternatives. Use the [direct standalone workflow](workflow.md#explicit-paired-gallery-profile) instead.
+
 The example is an ordinary public reading-guide brief and its common requirements. It uses a **static-only** development mode, so it does not establish rendered quality or verified delivery.
 
 ```sh

@@ -7,12 +7,15 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .contract import ContractError, validate_brief, validate_recipe
+from .contract import ContractError, validate_brief, validate_recipe, gallery_rail_brief_eligible
 from .palette_selection import validate_palette_selection
 
 
 DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "catalog" / "formulas.json"
 MIXED_CATALOG = DEFAULT_CATALOG.with_name("mixed-media-extension.json")
+GALLERY_CATALOG = DEFAULT_CATALOG.with_name("gallery-intro-rail-extension.json")
+GALLERY_PROFILE = "intro-gallery-rail"
+_GALLERY_BASE_SHA256 = "2b52881bdd44344873bff05c11c1abdad85a2e659bb8a3baeff09cf30ed809d6"
 MAX_CATALOG_BYTES = 64 * 1024
 MAX_REQUIREMENT_TRIALS = 64
 WHOLE_HERO_LAYOUTS = frozenset({"split", "axis_stack", "intro_panorama"})
@@ -22,10 +25,12 @@ _VARIANTS = {
         "axis_stack": {"text", "image", "ornament"},
         "split": {"text", "image", "facts", "ornament"},
         "intro_panorama": {"image"},
+        "intro_gallery_rail": {"text"},
     },
     "adjacent": {
         "ruled_ledger": {"text", "facts"},
         "evidence_grid": {"text", "image", "facts", "mixed"},
+        "intro_gallery_rail": {"image"},
         "split": {"text", "image", "facts"},
     },
 }
@@ -33,6 +38,8 @@ _PARAM_KEYS = {
     ("hero", "axis_stack"): {"text_width", "stage_height", "content_align"},
     ("hero", "split"): {"lead_weight", "gap_w", "media_aspect", "content_align"},
     ("hero", "intro_panorama"): {"intro_mode", "wrap_width", "intro_gap_px"},
+    ("hero", "intro_gallery_rail"): {"rail_ratio"},
+    ("adjacent", "intro_gallery_rail"): set(),
     ("adjacent", "ruled_ledger"): {"label_weight", "row_pad_px"},
     ("adjacent", "evidence_grid"): {"columns", "gap_px", "feature_weight"},
     ("adjacent", "split"): {"lead_weight", "gap_w"},
@@ -111,6 +118,27 @@ def load_catalog(path: str | Path | None = None) -> dict:
     """Read bounded data; the additive mixed extension binds the exact base."""
     source = DEFAULT_CATALOG if path is None else Path(path)
     _, data = _read_document(source)
+    gallery_extension = type(data) is dict and data.get("schema") == "dmh.catalog.intro_gallery_rail_extension.v1"
+    if gallery_extension:
+        extension = data
+        _keys(extension, {"schema", "base_sha256", "regions"}, "gallery rail extension")
+        base_raw, data = _read_document(DEFAULT_CATALOG)
+        if extension["base_sha256"] != _GALLERY_BASE_SHA256 or hashlib.sha256(base_raw).hexdigest() != _GALLERY_BASE_SHA256:
+            raise ContractError("catalog gallery rail extension base digest differs")
+        _keys(extension["regions"], {"hero", "adjacent"}, "gallery rail extension regions")
+        _keys(data, {"schema", "version", "qualification", "regions", "treatments", "deferred"}, "base")
+        _keys(data["regions"], {"hero", "adjacent"}, "base regions")
+        for region, variant, params in (
+                ("hero", "text", {"rail_ratio": {"unit": "ratio", "min": .34, "max": .34, "default": .34}}),
+                ("adjacent", "image", {})):
+            records = extension["regions"][region]
+            if type(records) is not list or len(records) != 1 or type(records[0]) is not dict:
+                raise ContractError("catalog gallery rail extension requires one matched record per region")
+            record = records[0]
+            if (record.get("layout") != "intro_gallery_rail" or record.get("variants") != [variant]
+                    or record.get("params") != params or type(data["regions"][region]) is not list):
+                raise ContractError("catalog gallery rail extension pair or fixed priors differ")
+            data["regions"][region] += records
     if type(data) is dict and data.get("schema") == "dmh.catalog.mixed_extension.v1":
         extension = data
         _keys(extension, {"schema", "base_sha256", "layout", "variant"}, "mixed extension")
@@ -143,6 +171,8 @@ def load_catalog(path: str | Path | None = None) -> dict:
         for record in records:
             _keys(record, {"layout", "variants", "evidence_ids", "observed", "params"}, region)
             layout = record["layout"]
+            if layout == "intro_gallery_rail" and not gallery_extension:
+                raise ContractError("catalog gallery rail needs the exact base-pinned opt-in extension")
             if (
                 not isinstance(layout, str) or layout in seen
                 or layout not in _VARIANTS[region]
@@ -283,6 +313,21 @@ def catalog_source(brief: dict, requirements: dict | None = None,
     return DEFAULT_CATALOG
 
 
+def gallery_rail_requirements_eligible(brief: dict, requirements: dict | None,
+                                        whole_hero_asset_id: str | None = None) -> bool:
+    """Exact common role gate, not inference from media or subject."""
+    if (requirements is None or whole_hero_asset_id is not None
+            or not gallery_rail_brief_eligible(brief)):
+        return False
+    if (requirements["copy"]["hero_fact_excerpt_ids"] or requirements["copy"]["optional_ui_labels"]
+            or requirements["media"]["hero"] != {"required": [], "optional": [], "max": 0}):
+        return False
+    return requirements["media"]["evidence"] == [
+        {"id": e["id"], "required": [e["asset_id"]], "optional": [], "max": 1}
+        for e in brief["evidence"]
+    ]
+
+
 def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
                       *, whole_hero_asset_id: str | None = None) -> str:
     """Check actual canonical compiled static markup, never rendered geometry."""
@@ -290,6 +335,9 @@ def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
     from .checks import static_check
     from .evaluation import semantic_check
 
+    if recipe["hero"]["layout"] == "intro_gallery_rail" and not gallery_rail_requirements_eligible(
+            brief, requirements, whole_hero_asset_id):
+        return "common_rejected"
     if recipe["adjacent"]["variant"] == "mixed":
         expected_mask = mixed_image_evidence_ids(brief, requirements)
         if not expected_mask or tuple(recipe["adjacent"]["image_evidence_ids"]) != expected_mask:
@@ -355,6 +403,16 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         for region, records in catalog["regions"].items()
     }
     treatments = {x["id"]: set(x["targets"]) for x in catalog["treatments"]}
+    gallery_profile = all("intro_gallery_rail" in regions[region] for region in ("hero", "adjacent"))
+    if gallery_profile:
+        if req is None:
+            raise ContractError("planning: gallery rail profile requires explicit common requirements")
+        # Bind the explicit controller-selected source even when no rail card
+        # survives qualification or a later eligibility projection.
+        output["catalog_profile"] = GALLERY_PROFILE
+    gallery_eligible = (gallery_profile and gallery_rail_requirements_eligible(brief, req, whole_hero_asset_id)
+                        and "hero" in treatments.get("editorial_type", ())
+                        and "adjacent" in treatments.get("subject_slot", ()))
     ornament_params = next(
         (x["params"] for x in catalog["treatments"] if x["id"] == "semantic_ornament" and "hero" in x["targets"]),
         {},
@@ -404,6 +462,9 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
 
     def add_reason(tag: str, detail: str) -> None:
         output["reasons"].append({"tag": tag, "detail": detail})
+
+    if gallery_profile and not gallery_eligible:
+        add_reason("GALLERY_RAIL_INCOMPATIBLE", "Explicit gallery rail profile does not fit the exact common/structural role requirements.")
 
     # Empty evidence can support a meaningful text-only split when adjacent lead exists;
     # otherwise do not invent a gallery, count or comparison to populate the slot.
@@ -552,6 +613,9 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     pool = [(h, a) for h in heroes for a in adjacent]
     seen_hero, seen_adj, seen_shapes, seen_channels = set(), set(), set(), set()
     pending = list(ornament_heroes) if req is None else []
+    # A paired formula is one explicit atomic trial, not a free regional
+    # cross-product. Ordinary diversity is handled by the unchanged pool.
+    reserved = [(("intro_gallery_rail", "text"), ("intro_gallery_rail", "image"))] if gallery_eligible else []
     prefer_image = bool(pending and pool and heroes[0][1] == "image")
 
     def precedence(pair: tuple) -> tuple:
@@ -577,16 +641,21 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         ("split", "ornament"): "Independent native woven or folded material silhouette beside the real claim/action.",
         ("axis_stack", "ornament"): "Protected centered claim/action with native material decoration in two flanks.",
         ("intro_panorama", "image"): "Independent intro/decision band before one declared wide original media plane.",
+        ("intro_gallery_rail", "text"): "One matched headline/decision rail continued into the adjacent gallery.",
     }
     adjacent_reason = {
         "ruled_ledger": "Ruled readable evidence roster.",
         "evidence_grid": "Equal independent evidence records, normal-flow reflow.",
         "split": "Paired reading zones for the supplied adjacent content.",
+        "intro_gallery_rail": "Same fixed reading rail with three ordered independent whole-source gallery images.",
     }
-    while (pool or pending) and len(output["choices"]) < 5:
+    while (pool or pending or reserved) and len(output["choices"]) < 5:
         if req is not None and trials >= MAX_REQUIREMENT_TRIALS:
             break
-        if pending and not prefer_image:
+        if reserved:
+            h, a = reserved.pop(0)
+            prefer_image = False
+        elif pending and not prefer_image:
             h = pending.pop(0)
             # Choose a compatible adjoining real evidence topology. Do not
             # invent a distinct disclosure merely to use another art form.
@@ -664,6 +733,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
                 outcome = prequalify_recipe(brief, recipe, req, whole_hero_asset_id=whole_hero_asset_id)
             if outcome != "pass":
                 rejected[outcome] = rejected.get(outcome, 0) + 1
+                if h[0] == "intro_gallery_rail":
+                    add_reason("GALLERY_RAIL_STATIC_REJECTED", "Matched gallery rail did not pass both compiled static gates; ordinary choices remain separate.")
                 continue
         reason = hero_reason[h] + " " + adjacent_reason[a[0]]
         if a[1] == "image":
@@ -684,7 +755,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     if req is not None:
         output["prequalification"].update({
             "trials": trials, "rejected": rejected,
-            "trial_limit_reached": bool(pool or pending) and trials >= MAX_REQUIREMENT_TRIALS,
+            "trial_limit_reached": bool(pool or pending or reserved) and trials >= MAX_REQUIREMENT_TRIALS,
         })
         if not output["choices"]:
             output["status"] = "unsupported"
