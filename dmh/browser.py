@@ -225,9 +225,12 @@ def _expected_images(brief: dict, recipe: dict) -> list[str]:
     ids = []
     if recipe["hero"]["variant"] == "image":
         ids.append(recipe["hero"]["media_id"])
-    if recipe["adjacent"]["variant"] == "image":
+    adjacent = recipe["adjacent"]
+    if adjacent["variant"] in ("image", "mixed"):
         items = {item["id"]: item for item in brief["evidence"]}
-        ids.extend(items[key]["asset_id"] for key in recipe["adjacent"]["evidence_ids"])
+        selected = (adjacent["image_evidence_ids"] if adjacent["variant"] == "mixed"
+                    else adjacent["evidence_ids"])
+        ids.extend(items[key]["asset_id"] for key in selected)
     return ids
 
 
@@ -374,6 +377,21 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
         actual_media = [role["asset_id"] for role in roles if role["asset_id"] is not None]
         if actual_media != _expected_images(brief, recipe):
             errors.append(_issue("rendered_image_roster_mismatch", label))
+        if recipe["adjacent"]["variant"] == "mixed":
+            # An identical asset sequence can still be attached to the wrong
+            # presenter (e.g. a text-only row). Bind the existing image keys
+            # to the selected evidence IDs as well as the asset roster.
+            expected_roles = []
+            if recipe["hero"]["variant"] == "image":
+                media = recipe["hero"]["media_id"]
+                expected_roles.append(("image:" + media, media))
+            items = {item["id"]: item for item in brief["evidence"]}
+            expected_roles.extend(("image:" + key, items[key]["asset_id"])
+                                  for key in recipe["adjacent"]["image_evidence_ids"])
+            image_roles = [(role["key"], role["asset_id"]) for role in roles
+                           if role["asset_id"] is not None or role["key"].startswith("image:")]
+            if image_roles != expected_roles:
+                errors.append(_issue("rendered_image_role_mismatch", label))
         for pair in obs.get("overlap", []):
             errors.append(_issue("essential_role_overlap", f'{label}: {pair[0]} / {pair[1]}'))
     observed_actions = view.get("actions", [])

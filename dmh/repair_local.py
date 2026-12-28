@@ -57,8 +57,28 @@ def _tool_identity():
                     for name in _TOOL_FILES})
 
 
-def _catalog_hash():
-    return _sha(choice._read_catalog_bytes(catalog.DEFAULT_CATALOG))
+def _catalog_hash(brief=None, requirements=None):
+    # Local repair has no custom catalog path. Bind the same selected source
+    # as freeze_plan, retaining the existing raw base digest on legacy runs.
+    source = (catalog.DEFAULT_CATALOG if brief is None else
+              catalog.catalog_source(brief, requirements))
+    before = choice._read_catalog_bytes(source)
+    if source == catalog.DEFAULT_CATALOG:
+        return _sha(before)
+    if source != catalog.MIXED_CATALOG:
+        raise ContractError("repair-local: unsupported selected catalog")
+    # The extension identity includes the exact immutable base digest.
+    # Validate the selected raw data and both observed source byte captures,
+    # not an independently synthesized merged catalog or actor-supplied path.
+    base = choice._read_catalog_bytes(catalog.DEFAULT_CATALOG)
+    extension = choice._parse(before, catalog.MAX_CATALOG_BYTES)
+    if type(extension) is not dict or extension.get("base_sha256") != _sha(base):
+        raise ContractError("repair-local: selected catalog base differs")
+    catalog.load_catalog(source)
+    if (choice._read_catalog_bytes(source) != before
+            or choice._read_catalog_bytes(catalog.DEFAULT_CATALOG) != base):
+        raise ContractError("repair-local: selected catalog changed during read")
+    return _sha(before)
 
 
 def _directory(path):
@@ -90,8 +110,8 @@ def _read_bound_inputs(paths, *, whole_hero_asset_id=None):
             brief, frame, **repair._frame_options(frame, requirements, whole_hero_asset_id))
     except (KeyError, TypeError, AttributeError, IndexError, RecursionError) as exc:
         raise ContractError("repair-local: malformed frozen frame") from exc
-    if _catalog_hash() != frame.catalog_sha256:
-        raise ContractError("repair-local: frozen default catalog no longer matches")
+    if _catalog_hash(brief, requirements) != frame.catalog_sha256:
+        raise ContractError("repair-local: frozen selected catalog no longer matches")
     return normalized, frame, requirements, plan, {
         "brief": _sha(b), "frame": _sha(f), "requirements": _sha(q),
     }, verify
@@ -183,7 +203,7 @@ def start_local(brief_file, frame_file, requirements_file, run_dir, *,
 
     def check():
         verify()
-        if (_catalog_hash() != frame.catalog_sha256 or _tool_identity() != tools
+        if (_catalog_hash(brief, requirements) != frame.catalog_sha256 or _tool_identity() != tools
                 or _dependencies(brief, paths, used) != deps):
             raise ContractError("repair-local: original source or tool changed during preflight")
 
@@ -238,7 +258,7 @@ def _open_run(run_dir, run_id, *, whole_hero_asset_id=None):
     def check():
         verify()
         if (cli._read_regular(run / "run.json", cli.MAX_JSON) != header_raw
-                or _catalog_hash() != frame.catalog_sha256 or _tool_identity() != header["tool_sha256"]
+                or _catalog_hash(brief, requirements) != frame.catalog_sha256 or _tool_identity() != header["tool_sha256"]
                 or _dependencies(brief, paths, used) != deps):
             raise ContractError("repair-local: run, source or tool changed")
     return run, header, brief, frame, requirements, seal, state, check

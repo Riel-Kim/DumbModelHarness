@@ -337,12 +337,19 @@ def _packet(brief, plan, source_catalog):
     }
     if selected_pack is not None and cards:
         packet["response"] += " The font pairing is fixed by the brief."
+    if any(card["adjacent"]["variant"] == "mixed" for card in cards):
+        packet["response"] += (" Mixed image_evidence_ids are locked mandatory record IDs. "
+                               "All other records remain text-only; do not change the mask or variant.")
     if palette_selection is not None:
         del packet["theme_domains"]["palette"]
         packet["theme_domains"]["palette_id"] = list(palette_selection["ids"])
         if cards:
             packet["response"] += (" Optional overrides.theme.palette_id selects one complete approved palette; "
                                    "omit to retain the explicit default. Raw palette maps are not admitted.")
+    if "requirements_sha256" in plan and cards:
+        packet["response"] += (" choices[].theme.palette_id is a read-only table reference. "
+                               "Never set overrides.theme.palette_id unless theme_domains lists palette_id. "
+                               "Use only listed nested override fields.")
     treatment_domains = _treatment_domains(plan, source_catalog)
     if treatment_domains:
         packet["treatment_domains"] = treatment_domains
@@ -421,7 +428,7 @@ def freeze_plan(
     the same normalized requirements and optional whole ID are required at resolve.
     """
     normalized = validate_brief(brief)
-    path = catalog.DEFAULT_CATALOG if catalog_path is None else Path(catalog_path)
+    path = catalog.catalog_source(normalized, requirements, catalog_path)
     before = _read_catalog_bytes(path)
     source = catalog.load_catalog(path)
     if requirements is None and whole_hero_asset_id is None:
@@ -434,7 +441,10 @@ def freeze_plan(
                             requirements=requirements, whole_hero_asset_id=whole_hero_asset_id)
     # This detects changed observed input bytes during planning, not a signature
     # or an atomic snapshot against a concurrent replace-and-restore attacker.
-    if _read_catalog_bytes(path) != before or _parse(before, catalog.MAX_CATALOG_BYTES) != source:
+    raw_catalog = _parse(before, catalog.MAX_CATALOG_BYTES)
+    current = (catalog.load_catalog(path) if raw_catalog.get("schema") == "dmh.catalog.mixed_extension.v1"
+               else raw_catalog)
+    if _read_catalog_bytes(path) != before or current != source:
         raise ContractError("choice: catalog changed during freeze")
     eligible, ids, mode = _eligible_projection(full, eligible_choice_ids)
     public = _packet(normalized, eligible, source)
@@ -472,11 +482,20 @@ def _checked_frame(brief, frozen: FrozenPlan, *, requirements=None, whole_hero_a
     ):
         raise ContractError("choice: stale or inconsistent frozen input")
     source_plan, plan, packet = frozen.source_plan, frozen.plan, frozen.packet
-    _, context = catalog.requirement_context(normalized, requirements, whole_hero_asset_id)
+    req, context = catalog.requirement_context(normalized, requirements, whole_hero_asset_id)
     frozen_context = {k: source_plan[k] for k in ("requirements_sha256", "whole_hero_asset_id")
                       if k in source_plan}
     if frozen_context != context:
         raise ContractError("choice: missing or stale frozen common requirements/framing")
+    expected_mask = catalog.mixed_image_evidence_ids(normalized, req)
+    try:
+        for card in source_plan["choices"]:
+            adjacent = card["recipe"]["adjacent"]
+            if adjacent["variant"] == "mixed" and (not expected_mask
+                    or adjacent["image_evidence_ids"] != list(expected_mask)):
+                raise ContractError("choice: frozen mixed roster differs from explicit mandatory common roles")
+    except (KeyError, TypeError, IndexError) as exc:
+        raise ContractError("choice: malformed frozen mixed roster") from exc
     expected, ids, mode = _eligible_projection(
         source_plan, None if frozen.eligibility_mode == "all" else frozen.eligible_choice_ids,
     )

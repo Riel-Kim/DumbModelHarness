@@ -12,6 +12,7 @@ from .palette_selection import validate_palette_selection
 
 
 DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "catalog" / "formulas.json"
+MIXED_CATALOG = DEFAULT_CATALOG.with_name("mixed-media-extension.json")
 MAX_CATALOG_BYTES = 64 * 1024
 MAX_REQUIREMENT_TRIALS = 64
 WHOLE_HERO_LAYOUTS = frozenset({"split", "axis_stack", "intro_panorama"})
@@ -24,7 +25,7 @@ _VARIANTS = {
     },
     "adjacent": {
         "ruled_ledger": {"text", "facts"},
-        "evidence_grid": {"text", "image", "facts"},
+        "evidence_grid": {"text", "image", "facts", "mixed"},
         "split": {"text", "image", "facts"},
     },
 }
@@ -90,9 +91,7 @@ def _params(params: Any, expected: set[str], where: str) -> None:
                 raise ContractError("catalog invalid numeric prior: " + where + "." + key)
 
 
-def load_catalog(path: str | Path | None = None) -> dict:
-    """Read a bounded local data-only catalog; no plugins or executable loading."""
-    source = DEFAULT_CATALOG if path is None else Path(path)
+def _read_document(source: Path):
     try:
         if not source.is_file():
             raise ContractError("catalog is not a regular file")
@@ -105,6 +104,31 @@ def load_catalog(path: str | Path | None = None) -> dict:
         raise
     except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         raise ContractError("catalog could not be read as UTF-8 JSON") from exc
+    return raw, data
+
+
+def load_catalog(path: str | Path | None = None) -> dict:
+    """Read bounded data; the additive mixed extension binds the exact base."""
+    source = DEFAULT_CATALOG if path is None else Path(path)
+    _, data = _read_document(source)
+    if type(data) is dict and data.get("schema") == "dmh.catalog.mixed_extension.v1":
+        extension = data
+        _keys(extension, {"schema", "base_sha256", "layout", "variant"}, "mixed extension")
+        base_raw, data = _read_document(DEFAULT_CATALOG)
+        if extension["base_sha256"] != hashlib.sha256(base_raw).hexdigest():
+            raise ContractError("catalog mixed extension base digest differs")
+        if extension["layout"] != "evidence_grid" or extension["variant"] != "mixed":
+            raise ContractError("catalog mixed extension permits only evidence_grid/mixed")
+        _keys(data, {"schema", "version", "qualification", "regions", "treatments", "deferred"}, "base")
+        _keys(data["regions"], {"hero", "adjacent"}, "base regions")
+        records = data["regions"]["adjacent"]
+        if type(records) is not list:
+            raise ContractError("catalog mixed extension base adjacent records invalid")
+        grids = [r for r in records if type(r) is dict and r.get("layout") == "evidence_grid"]
+        if (len(grids) != 1 or not _plain_list(grids[0].get("variants"))
+                or "mixed" in grids[0]["variants"]):
+            raise ContractError("catalog mixed extension needs one ordinary base grid")
+        grids[0]["variants"].append("mixed")
     _keys(data, {"schema", "version", "qualification", "regions", "treatments", "deferred"}, "root")
     if (
         data["schema"] != "dmh.catalog.v1" or data["version"] != "0.1.0"
@@ -224,6 +248,41 @@ def requirement_context(brief: dict, requirements: dict | None, whole_hero_asset
     return req, header
 
 
+def mixed_image_evidence_ids(brief: dict, requirements: dict | None) -> tuple[str, ...]:
+    """Derive one exact mandatory-media mask; never infer authority from assets.
+
+    Only an explicitly approved mixed task qualifies: at least one mandatory
+    image role and at least one record for which no image ID is allowed.
+    Optional image roles remain text-only in this narrow mixed formula.
+    """
+    if requirements is None or not brief["constraints"]["allow_media"]:
+        return ()
+    roles = requirements["media"]["evidence"]
+    evidence = brief["evidence"]
+    if not any(not role["required"] and not role["optional"] for role in roles):
+        return ()
+    assets = {a["id"]: a for a in brief["assets"] if a["alt"].strip()}
+    items = [item for item, role in zip(evidence, roles) if role["required"]]
+    selected = [item["asset_id"] for item in items]
+    if (not 0 < len(items) < len(evidence)
+            or None in selected or len(set(selected)) != len(selected)
+            or any(aid not in assets for aid in selected)):
+        return ()
+    return tuple(item["id"] for item in items)
+
+
+def catalog_source(brief: dict, requirements: dict | None = None,
+                   catalog_path: str | Path | None = None) -> Path:
+    """Use the extra immutable profile only for an explicit qualifying mixed task."""
+    if catalog_path is not None:
+        return Path(catalog_path)
+    if requirements is not None:
+        req, _ = requirement_context(brief, requirements)
+        if mixed_image_evidence_ids(brief, req):
+            return MIXED_CATALOG
+    return DEFAULT_CATALOG
+
+
 def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
                       *, whole_hero_asset_id: str | None = None) -> str:
     """Check actual canonical compiled static markup, never rendered geometry."""
@@ -231,6 +290,10 @@ def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
     from .checks import static_check
     from .evaluation import semantic_check
 
+    if recipe["adjacent"]["variant"] == "mixed":
+        expected_mask = mixed_image_evidence_ids(brief, requirements)
+        if not expected_mask or tuple(recipe["adjacent"]["image_evidence_ids"]) != expected_mask:
+            return "common_rejected"
     if whole_hero_asset_id is not None:
         hero = recipe["hero"]
         if (hero["layout"] not in WHOLE_HERO_LAYOUTS or hero["variant"] != "image"
@@ -264,7 +327,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     req, requirement_header = requirement_context(brief, requirements, whole_hero_asset_id)
     if palette_selection is not None:
         palette_selection = validate_palette_selection(brief, palette_selection)
-    catalog = load_catalog(catalog_path)
+    catalog = load_catalog(catalog_source(brief, req, catalog_path))
+    mixed_ids = mixed_image_evidence_ids(brief, req)
     output = {
         "schema": "dmh.plan.v1",
         "catalog_version": catalog["version"],
@@ -374,6 +438,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     add("hero", heroes, "axis_stack", "text")
     add("hero", heroes, "split", "facts", bool(evidence and evidence[0]["label"].strip()))
     add("hero", heroes, "split", "text", bool(brief["copy"]["lead"].strip()))
+    if mixed_ids:
+        add("adjacent", adjacent, "evidence_grid", "mixed")
     if all_images:
         add("adjacent", adjacent, "evidence_grid", "image", len(evidence) >= 2)
         add("adjacent", adjacent, "split", "image", len(evidence) == 1)
@@ -413,8 +479,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             heroes = [h for h in heroes if h[0] in WHOLE_HERO_LAYOUTS and h[1] == "image"]
         if not req["copy"]["hero_fact_excerpt_ids"]:
             heroes = [h for h in heroes if h[1] != "facts"]
-        # Current adjacent image layouts use the entire supplied image
-        # roster; text layouts use none. No inferred mixed-media variant.
+        # Entire-image and text variants remain exact. Mixed is a separate
+        # locked mandatory-role mask, never an invented partial-image fallback.
         evidence_roles = req["media"]["evidence"]
         needs_images = any(role["required"] for role in evidence_roles)
         allows_all_images = all(
@@ -422,9 +488,11 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             for item, role in zip(evidence, evidence_roles)
         )
         adjacent = [a for a in adjacent if (
-            allows_all_images if a[1] == "image" else not needs_images
+            allows_all_images if a[1] == "image" else bool(mixed_ids) if a[1] == "mixed" else not needs_images
         )]
-        if needs_images and not allows_all_images:
+        if any(a[1] == "mixed" for a in adjacent):
+            add_reason("EXPLICIT_MIXED_MEDIA", "Use exactly the mandatory supplied image records and keep all remaining records text-only.")
+        elif needs_images and not allows_all_images:
             add_reason("REQUIRED_MEDIA_MIX_UNSUPPORTED",
                        "No current adjacent layout can display just the permitted required/optional record images.")
         if not (heroes or ornament_heroes):
@@ -467,7 +535,7 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
                     "repeats": ornament_params["repeats"]["default"],
                 },
             })
-        if adj[1] == "image":
+        if adj[1] in {"image", "mixed"}:
             include("subject_slot", "adjacent")
         else:
             include("quiet_seam", "adjacent")
@@ -533,14 +601,14 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         # Alternate variants that change only text/facts labeling within an
         # already seen physical/channel combination are not distinct plans.
         channel = ("image" if h[1] == "image" else "fact" if h[1] == "facts" else "ornament" if h[1] == "ornament" else "text",
-                   "image" if a[1] == "image" else "text")
+                   a[1] if a[1] in {"image", "mixed"} else "text")
         if any(
             item["recipe"]["hero"]["layout"] == h[0]
             and item["recipe"]["adjacent"]["layout"] == a[0]
             and ("image" if item["recipe"]["hero"]["variant"] == "image"
                  else "fact" if item["recipe"]["hero"]["variant"] == "facts"
                  else "ornament" if item["recipe"]["hero"]["variant"] == "ornament" else "text",
-                 "image" if item["recipe"]["adjacent"]["variant"] == "image" else "text") == channel
+                 item["recipe"]["adjacent"]["variant"] if item["recipe"]["adjacent"]["variant"] in {"image", "mixed"} else "text") == channel
             for item in output["choices"]
         ):
             continue
@@ -580,6 +648,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             "theme": theme,
             "treatments": valid_treatments(h, a),
         }
+        if a[1] == "mixed":
+            recipe_input["adjacent"]["image_evidence_ids"] = list(mixed_ids)
         if req is None:
             recipe = validate_recipe(recipe_input, brief)
         else:
@@ -596,6 +666,8 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
         reason = hero_reason[h] + " " + adjacent_reason[a[0]]
         if a[1] == "image":
             reason += " Each item retains its distinct supplied media."
+        elif a[1] == "mixed":
+            reason += " Only the exact mandatory records retain their distinct supplied media; other records stay text-only."
         elif usable_refs:
             reason += " Adjacent text-only variation omits optional media."
         output["choices"].append({
