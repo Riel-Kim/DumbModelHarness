@@ -2,6 +2,14 @@
 
 Use Python 3.11+ from the repository root. The compiler takes only approved copy, local raster metadata and a typed recipe. No model API or browser is necessary for these static steps.
 
+## Host and filesystem prerequisites
+
+- The default no-pack `plan`, `build` and `check --browser none` do not require the anchored font reader or hard-link publication. Use real local paths, existing output parents without symlink or alias components, and fresh output destinations.
+- Single-file publication (`freeze`, `resolve`, `intake --brief-out`, `stage-region` and local repair metadata) requires a filesystem supporting hard links in the destination directory. If linking is unavailable, publication refuses rather than falling back to replacement.
+- [Optional local font packs](fonts.md) require anchored POSIX reads and an absolute pack root without symlink components. Native Windows reports `anchored_local_read_unsupported` for an opted-in pack with a supplied root; macOS and Linux depend on the available POSIX operations. For a POSIX shell, `$(pwd -P)/font-packs` from the repository root gives the physical path. If pack verification is unsupported, explicitly choose a new no-pack brief; an opted-in brief never silently falls back.
+
+## Controller steps
+
 1. Prepare an approved brief (optionally with [intake](intake.md)) and explicit common requirements. Preview the requirement-aware plan and freeze the exact eligible choices.
 
    ```sh
