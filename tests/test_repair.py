@@ -268,6 +268,61 @@ class RepairTests(unittest.TestCase):
                 self.assertIsNone(end.feedback)
                 self.assertEqual(end.summary()["rendered"], "UNOBSERVED")
 
+    def test_incomplete_geometry_or_focus_cannot_be_accepted_as_render_pass(self):
+        p = self.prepare(self.start("supported_render"))
+        for kind in ("zero_width", "client_larger", "huge_width", "bad_boxes", "mixed_boxes",
+                     "visible", "clipped", "outside", "outside_box", "focus", "motion"):
+            with self.subTest(kind=kind):
+                report = simulated_browser(self.b, p.pending)
+                view = report["observations"][0]
+                obs = view["initial"]
+                role = obs["roles"][0]
+                if kind == "zero_width":
+                    obs.update(client_width=0, scroll_width=0)
+                elif kind == "client_larger":
+                    obs.update(client_width=9999, scroll_width=9999)
+                elif kind == "huge_width":
+                    obs["scroll_width"] = 10**400
+                elif kind == "bad_boxes":
+                    role.update(shapes=[{}], line_boxes=[{}])
+                elif kind == "mixed_boxes":
+                    role["line_boxes"].append({"x": 1400, "y": 40, "w": 0, "h": 28})
+                elif kind == "outside_box":
+                    role["shapes"] = [{"x": 1400, "y": 40, "w": 200, "h": 28}]
+                elif kind == "focus":
+                    view["focus"][0].update(focus_visible="false", indicator_style="false",
+                                            unoccluded="false")
+                elif kind == "motion":
+                    obs["reduced_motion"] = 0
+                else:
+                    key = {"visible": "visible", "clipped": "clipped",
+                           "outside": "horizontal_outside"}[kind]
+                    role[key] = "false" if kind == "visible" else None
+                end = self.finish(p, observation(self.b, p, browser=report))
+                self.assertEqual(end.status, "HOLD")
+                self.assertIsNone(end.accepted)
+                self.assertIsNone(end.feedback)
+
+    def test_measured_horizontal_disagreement_is_partial_failure_not_retry(self):
+        p = self.prepare(self.start("supported_render"))
+        recipe = json.loads(p.pending.recipe_bytes)
+        report = simulated_browser(self.b, p.pending)
+        report["observations"][0]["initial"]["roles"][0]["line_boxes"] = [
+            {"x": 1400, "y": 40, "w": 200, "h": 28}]
+        errors, unknowns = [], []
+        for item in report["observations"]:
+            e, _, u = _assess_profile(item, self.b, recipe)
+            errors.extend(e)
+            unknowns.extend(u)
+        self.assertIn("role_clipping_or_overflow", [e["code"] for e in errors])
+        self.assertIn("role_horizontal_measurement_conflict", [u["code"] for u in unknowns])
+        report.update(status="FAIL", errors=errors, unknowns=unknowns)
+        end = self.finish(p, observation(self.b, p, browser=report))
+        self.assertEqual(end.status, "FAILED")
+        self.assertIsNotNone(end.retained_static)
+        self.assertIsNone(end.accepted)
+        self.assertIsNone(end.feedback)
+
     def test_missing_measurement_cannot_be_accepted_as_render_pass_or_retry(self):
         # These are mutated synthetic receipts, not actual browser evidence.
         p = self.prepare(self.start("supported_render"))

@@ -8,6 +8,7 @@ are never presented as a verified delivery or aesthetic/accessibility judgment.
 from __future__ import annotations
 
 from hashlib import sha256
+import math
 from pathlib import Path
 from typing import Any
 
@@ -310,6 +311,39 @@ def _profile(page, url: str, name: str, w: int, h: int, motion: str,
     return out
 
 
+def _positive_pixel(value) -> bool:
+    # The observed DOM viewport, client and scroll widths are integer
+    # CSS pixels. Zero is not a live document/viewport measurement.
+    return type(value) is int and value > 0 and _finite(value)
+
+
+def _finite(value) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _rectangles(value):
+    """Keep measured rectangles without treating malformed rows as empty."""
+    if type(value) is not list:
+        return False, []
+    valid = []
+    for box in value:
+        if (type(box) is dict
+                and all(_finite(box.get(k)) for k in ("x", "y", "w", "h"))
+                and box["w"] >= 0 and box["h"] >= 0
+                and _finite(box["x"] + box["w"]) and _finite(box["y"] + box["h"])):
+            valid.append(box)
+    return len(valid) == len(value), valid
+
+
+def _positive_rectangles(rectangles):
+    return [b for b in rectangles if b["w"] > 0 and b["h"] > 0]
+
+
 def _assess_subject_label(roles: list[dict], brief: dict, recipe: dict,
                           state: str, errors: list, unknowns: list) -> None:
     """Check only the explicitly owned optional role; never infer subject copy."""
@@ -332,8 +366,10 @@ def _assess_subject_label(roles: list[dict], brief: dict, recipe: dict,
     # still run below. Order here also checks actual visual line positions.
     if head is not None:
         head_index, headline = head
-        lhs, rhs = role.get("line_boxes"), headline.get("line_boxes")
-        if index >= head_index or (lhs and rhs and
+        lhs_ok, lhs = _rectangles(role.get("line_boxes"))
+        rhs_ok, rhs = _rectangles(headline.get("line_boxes"))
+        lhs, rhs = _positive_rectangles(lhs), _positive_rectangles(rhs)
+        if index >= head_index or (lhs_ok and rhs_ok and lhs and rhs and
                 max(b["y"] + b["h"] for b in lhs) > min(b["y"] for b in rhs) + 2):
             errors.append(_issue("subject_label_order", state, key))
     if any(role.get(k) is None for k in ("text", "tag", "in_hero_claim")):
@@ -373,12 +409,20 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
             errors.append(_issue("primary_heading_count", label))
         if obs.get("action_ids") != actions or obs.get("evidence_ids") != evidence:
             errors.append(_issue("rendered_roster_mismatch", label))
-        if obs["inner_width"] != view["viewport_requested"]["width"] or obs["inner_height"] != view["viewport_requested"]["height"]:
+        iw, ih = obs.get("inner_width"), obs.get("inner_height")
+        cw, sw = obs.get("client_width"), obs.get("scroll_width")
+        viewport_ok = (_positive_pixel(iw) and _positive_pixel(ih)
+                       and iw == view["viewport_requested"]["width"]
+                       and ih == view["viewport_requested"]["height"])
+        if not viewport_ok:
             unknowns.append(_issue("viewport_mismatch", label))
-        if obs["scroll_width"] > obs["client_width"] + 1:
-            errors.append(_issue("horizontal_document_overflow",
-                                 f'{label}: {obs["scroll_width"]} > {obs["client_width"]}'))
-        if obs["reduced_motion"] != (view["motion_requested"] == "reduce"):
+        client_ok = _positive_pixel(cw) and _positive_pixel(iw) and cw <= iw
+        widths_ok = _positive_pixel(cw) and _positive_pixel(sw)
+        if not client_ok or not widths_ok or sw < cw:
+            unknowns.append(_issue("document_width_unobserved", label))
+        if widths_ok and sw > cw + 1:
+            errors.append(_issue("horizontal_document_overflow", f"{label}: {sw} > {cw}"))
+        if obs.get("reduced_motion") is not (view["motion_requested"] == "reduce"):
             unknowns.append(_issue("motion_preference_unconfirmed", label))
         if obs.get("font_status") != "loaded":
             unknowns.append(_issue("font_readiness_unobserved", label))
@@ -404,10 +448,39 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
                 errors.append(_issue("required_role_count", f"{label}: {required}", required))
         for role in roles:
             name = f'{label}:{role["key"]}'
-            if (not role["visible"] or not role["shapes"] or
-                    (role["asset_id"] is None and not role["line_boxes"])):
+            visible, clipped, outside = (role.get(k) for k in
+                                           ("visible", "clipped", "horizontal_outside"))
+            shapes_ok, shapes = _rectangles(role.get("shapes"))
+            text_role = role["asset_id"] is None
+            lines_ok, lines = (_rectangles(role.get("line_boxes"))
+                               if text_role else (True, []))
+            positive_shapes = _positive_rectangles(shapes)
+            positive_lines = _positive_rectangles(lines)
+            # Native text-line observations omit zero-area rectangles.
+            # A mixed list is incomplete, not equivalent to a healthy
+            # positive-only list. A measured empty/all-zero role still fails.
+            mixed = (0 < len(positive_shapes) < len(shapes)
+                     or 0 < len(positive_lines) < len(lines))
+            if (not shapes_ok or not lines_ok or mixed
+                    or any(type(v) is not bool for v in (visible, clipped, outside))):
+                unknowns.append(_issue("role_geometry_unobserved", name, role["key"]))
+            if (visible is False or (shapes_ok and not positive_shapes)
+                    or (text_role and lines_ok and not positive_lines)):
                 errors.append(_issue("required_role_not_visible", name, role["key"]))
-            if role["clipped"] or role["horizontal_outside"]:
+            # Same horizontal predicate/tolerance as _OBSERVE on valid
+            # positive-area boxes. Retain a directly measured negative in
+            # an incomplete list; a zero-area phantom in a mixed list is
+            # not independent overflow evidence. The explicit observed flag
+            # is checked separately.
+            measured_outside = client_ok and any(
+                b["x"] < -2 or b["x"] + b["w"] > cw + 2
+                for b in positive_shapes + positive_lines)
+            if client_ok and ((measured_outside and outside is False)
+                    or (shapes_ok and lines_ok and not mixed and positive_shapes
+                        and (not text_role or positive_lines)
+                        and not measured_outside and outside is True)):
+                unknowns.append(_issue("role_horizontal_measurement_conflict", name, role["key"]))
+            if clipped is True or outside is True or measured_outside:
                 errors.append(_issue("role_clipping_or_overflow", name, role["key"]))
             if role["asset_id"] is not None:
                 a = assets.get(role["asset_id"])
@@ -501,12 +574,31 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
             elif type(actual_hash) is not str or visible is not True or unoccluded is not True:
                 unknowns.append(_issue("action_target_unobserved", aid, aid))
     if actions:
-        focus = view.get("focus", [])
-        if len(focus) != len(actions):
+        focus = view.get("focus")
+        incomplete, negative = False, False
+        if type(focus) is not list:
+            incomplete = True
+        else:
+            incomplete = len(focus) != len(actions)
+            for index, row in enumerate(focus[:len(actions)]):
+                if type(row) is not dict:
+                    incomplete = True
+                    continue
+                # A measured null id means no action was focused; absence
+                # of the id field is not an observed focus result.
+                if "id" not in row or (row["id"] is not None and type(row["id"]) is not str):
+                    incomplete = True
+                elif row["id"] != actions[index]:
+                    negative = True
+                for key in ("focus_visible", "indicator_style", "unoccluded"):
+                    flag = row.get(key)
+                    if type(flag) is not bool:
+                        incomplete = True
+                    elif flag is False:
+                        negative = True
+        if incomplete:
             unknowns.append(_issue("keyboard_focus_unobserved", view["profile"]))
-        elif [f["id"] for f in focus] != actions or any(
-                not f["focus_visible"] or not f["indicator_style"] or not f["unoccluded"]
-                for f in focus):
+        if negative:
             errors.append(_issue("keyboard_focus_path", view["profile"]))
     warnings.append(_issue("scope_limit",
         f'{view["profile"]}: line boxes and computed solid color only; no optical ink, pixel contrast, device or human quality claim'))
