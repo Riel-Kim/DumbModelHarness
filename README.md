@@ -2,7 +2,7 @@
 
 A design-formula harness for smaller coding models. The aim is to help a limited model produce original, well-composed landing pages through measured design relationships, compatible choices and rendered feedback, rather than a longer style prompt.
 
-**Status: first executable research prototype.** The current slice freezes compatible choices, resolves a bounded recipe, compiles fresh static HTML/CSS, and checks or stages the result without overwriting original source. It is not yet a validated Luna Low improvement or a full frontend agent. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177) and [the roadmap](ROADMAP.md).
+**Status: first executable research prototype.** The current slice freezes compatible choices, resolves a bounded recipe, compiles fresh static HTML/CSS, and checks or stages the result without overwriting original source. It is not yet a validated Luna Low improvement or a full frontend agent. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177), [the roadmap](ROADMAP.md), and [the evidence gates](docs/design-evidence-gates.md) for the code-to-goal audit and next qualification steps.
 
 ## Quick start
 
