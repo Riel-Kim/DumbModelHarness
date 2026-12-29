@@ -22,7 +22,7 @@ Use Python 3.11+ from the repository root. The compiler takes only approved copy
 
    A qualifying explicit mixed roster has at least one required adjacent image and at least one record with no allowed image. Mandatory adjacent image IDs must be distinct declared assets with meaningful alt text. The standalone `evidence_grid/mixed` variant locks the ordered `image_evidence_ids` of mandatory records; every other evidence record is text-only, even when its asset is attached or optional. All evidence titles, labels and bodies remain required as supplied. Optional-only image permission does not select the mixed extension. No source or media permission is inferred.
 
-   Give the actor the same approved brief, applicable requirement facts and the packet, **not** the controller frame. Preserve the frame locally and use a new frame path each time. The actor returns a single JSON object, for example for this brief's first offered choice:
+   If using an actor, give it the same approved brief, applicable requirement facts and the packet, **not** the controller frame. Preserve the frame locally and use a new frame path each time. A human or controller may instead select an eligible ID directly without a model call. IDs identify compatible choices, not quality rankings. Save one response object, for example for this brief's first offered choice:
 
    ```json
    {"choice_id":"p1","overrides":{}}
