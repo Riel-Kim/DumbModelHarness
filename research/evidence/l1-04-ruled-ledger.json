@@ -1,0 +1,220 @@
+{
+  "schema": "dmh.public-evidence.v1",
+  "evidence_id": "L1.04",
+  "study_id": "study-02",
+  "operator": "ruled_ledger",
+  "status": "bounded transfer of static ledger rows; interactive proof cascade unqualified",
+  "provenance": {
+    "source_study": "Independent visual-only review of a public reference and separately authored original study; direct private artifact binding retained, but source files, artwork, copy, reference URL and captures are not published.",
+    "transfer": "Three previously staged original noncohort development topics: English notebook prompts, Korean reading prompts, Korean material observations. Managed browser geometry and screenshot checks; no extra model trials.",
+    "public_verifiability": "Arithmetic and present compiler/catalog behavior are checkable. Underlying private visual artifacts and exact reference DOM are not independently replayable from this record."
+  },
+  "original_study": {
+    "viewport_css_px": [
+      1363,
+      936
+    ],
+    "adjacent_scroll_y_css_px": 936,
+    "reference_estimated_row_boundaries_y_px": [
+      356,
+      434,
+      510,
+      588
+    ],
+    "original_study_row_boundaries_y_px_approx": [
+      370,
+      448,
+      526,
+      605
+    ],
+    "own_proof_height_px": 308,
+    "rejected_prior_proof_height_px": 777,
+    "rejected_prior_missing_ordered_rows": true,
+    "reference_geometry_method": "settled screenshot estimates; not exact DOM measurements",
+    "study_geometry_method": "actual local DOM and screenshot; approximate row boundaries",
+    "note": "The proof-field reduction and restored rows were joint changes; not a causal effect of height alone."
+  },
+  "transfer": {
+    "dimensions": "All geometry CSS px; settled viewport/client/scroll widths. H = viewport height.",
+    "columns": [
+      "topic",
+      "viewport_width",
+      "viewport_height",
+      "client_and_scroll_width",
+      "row_heights",
+      "first_row_relative_adjacent_top_over_H",
+      "row_width_over_client",
+      "first_row_page_y_over_H"
+    ],
+    "profiles": [
+      [
+        "en-notebook",
+        1363,
+        936,
+        1348,
+        [
+          116.39,
+          116.39,
+          116.39
+        ],
+        0.312,
+        0.893,
+        0.992
+      ],
+      [
+        "en-notebook",
+        820,
+        844,
+        805,
+        [
+          113.39,
+          113.39,
+          139.78
+        ],
+        0.233,
+        0.892,
+        0.913
+      ],
+      [
+        "en-notebook",
+        390,
+        844,
+        375,
+        [
+          168.77,
+          168.77,
+          168.77
+        ],
+        0.251,
+        0.892,
+        0.677
+      ],
+      [
+        "ko-reading",
+        1363,
+        936,
+        1348,
+        [
+          117.39,
+          117.39,
+          117.39
+        ],
+        0.317,
+        0.893,
+        0.832
+      ],
+      [
+        "ko-reading",
+        820,
+        844,
+        805,
+        [
+          113.39,
+          113.39,
+          113.39
+        ],
+        0.237,
+        0.892,
+        0.618
+      ],
+      [
+        "ko-reading",
+        390,
+        844,
+        375,
+        [
+          168.77,
+          142.38,
+          168.77
+        ],
+        0.224,
+        0.892,
+        0.669
+      ],
+      [
+        "ko-material",
+        1363,
+        936,
+        1348,
+        [
+          109.39,
+          109.39,
+          109.39
+        ],
+        0.317,
+        0.893,
+        1.198
+      ],
+      [
+        "ko-material",
+        820,
+        844,
+        805,
+        [
+          105.39,
+          105.39,
+          105.39
+        ],
+        0.237,
+        0.892,
+        0.904
+      ],
+      [
+        "ko-material",
+        390,
+        844,
+        375,
+        [
+          134.38,
+          160.77,
+          160.77
+        ],
+        0.224,
+        0.892,
+        1.044
+      ]
+    ],
+    "observed": "Nine profiles: three ordered visible title/label/body records each, natural row heights, no horizontal overflow, local CTA hash reached, readable mobile stack. No device-level or per-glyph certification.",
+    "ordinary_control": {
+      "scope": "Same approved copy/font, independently authored static alternative; not a model comparison; full page composition and hero/adjacent geometry differ, so this is not an isolated ledger-versus-grid intervention.",
+      "en_desktop": {
+        "first_record_y_over_H": 0.596,
+        "record_width_px": 313.33,
+        "record_height_px": 136.47,
+        "document_height_px": 936
+      },
+      "en_narrow": {
+        "first_record_y_px": 497.53,
+        "record_width_px": 328.22,
+        "record_height_px": 136.47,
+        "document_height_px": 1025
+      },
+      "meaning": "The ordinary composition exposes the first record earlier in these controls; the serial ledger offers wider measure and clear ordered separation. Both are viable."
+    }
+  },
+  "hypothesis_status": {
+    "row_height_px_64_to_105": {
+      "status": "not supported for generalization",
+      "measured_rows_outside": 27,
+      "measured_rows_total": 27,
+      "observed_min_px": 105.39,
+      "observed_max_px": 168.77
+    },
+    "demonstration_field_height_over_H_0_26_to_0_36": {
+      "status": "UNKNOWN transfer; separate demonstration field absent in the controls",
+      "original_study_observed_ratio": 0.329
+    },
+    "actual_behavior": "The compiler uses content-driven CSS grid rows, 16–36px vertical padding per side, one column on narrow layouts. Neither proposed range is a runtime row-height constraint."
+  },
+  "transferable_claim": "When proof is ordered/sequential, a ruled semantic title/label/body roster can be reused with content-driven vertical growth. Never truncate content to fit a study measurement. Consider the compact grid for independent parallel proofs. Do not invent inspection controls.",
+  "not_established": [
+    "exact reference reproduction",
+    "reference mobile and exact DOM geometry",
+    "full live inspector behavior",
+    "generalized numeric range",
+    "human preference or reference-level art direction",
+    "model efficacy",
+    "public replay of the private studies"
+  ],
+  "next": "Predeclare additional original subjects with long/short EN/KR proof and 2/4 records, compare same-content ledger against compact grid at 1363/820/390, independently measure visible role bounds, wrap, contrast, CTA/focus and first meaningful evidence. Test actual demonstrator separately before claiming proof-cascade transfer."
+}

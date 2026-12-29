@@ -4,6 +4,8 @@ A design-formula harness for smaller coding models. The aim is to help a limited
 
 **Status: first executable research prototype.** The current slice freezes compatible choices, resolves a bounded recipe, compiles fresh static HTML/CSS, and checks or stages the result without overwriting original source. It is not yet a validated Luna Low improvement or a full frontend agent. See [issue #177](https://github.com/Riel-Kim/DumbModelHarness/issues/177), [the roadmap](ROADMAP.md), and [the evidence gates](docs/design-evidence-gates.md) for the code-to-goal audit and next qualification steps.
 
+Choose from the [existing composition recipes](docs/composition-recipes.md). The [bounded L1.04 evidence record](research/evidence/l1-04-ruled-ledger.json) shows one technique's observed transfer and where its numeric hypotheses did not hold.
+
 ## Quick start
 
 Python 3.11 or newer. The core uses the standard library; no model API is needed to try this example.
@@ -19,6 +21,8 @@ Open the generated `example-output/index.html` in your browser. Use a **new** ou
 
 An optional browser adapter can be used via `--browser auto` if Playwright and its supported Chromium are already installed and usable in your environment. The adapter does not install a browser, disable its sandbox, or silently substitute another renderer. Its native launch was **not qualified** in the development environment; a successful compile or a simulated browser unit test is not a successful runtime measurement.
 
+For a model-free gallery example with three locally generated original artworks and bundled fonts (optional Pillow authoring dependency), see [Chromatic Hours](examples/chromatic-hours/README.md).
+
 ## How it works
 
 - **Brief:** approved copy, actual local actions, evidence records and authorized raster assets. Optional [structured intake](docs/intake.md) identifies missing owner decisions and binds exact controller-supplied content and evidence before producing a fresh locked brief; it does not infer approval from prose. Optional owner-supplied `copy.hero_subject_label` permits one literal pre-heading label, not inferred subject metadata.
@@ -28,7 +32,7 @@ An optional browser adapter can be used via `--browser auto` if Playwright and i
 - **Check / evaluate:** canonical output checks and an independent shared task-semantic static evaluator for direct and harness artifacts. The optional browser adapter reports actual observation or explicit unobserved status.
 - **Stage region:** create a separate replacement candidate for two authorized markers in an exact source byte string. The original source and other files are not applied or copied.
 
-The current compiler implements centered, asymmetric split and wide-raster intro-panorama heroes, with optional compiler-owned fold and weave ornaments in centered/split composition and ruled ledger, evidence grid and split adjacent layouts; it uses locale-aware system font stacks by default. Optional [original local font packs](docs/fonts.md) provide Fraunces + DM Sans for English and Wanted Sans Variable for Korean, each with the original OFL notice. [Font research](research/fonts.json) also records other free web-typeface candidates, not installed font availability. An explicit [paired intro/gallery profile](docs/workflow.md#explicit-paired-gallery-profile) joins a fixed reading rail to three contained evidence images; it is never selected automatically. The evidence catalog tracks additional mechanisms without activating them as untested layouts. [Approved subject-aware palettes](docs/palettes.md) are an optional controller feature, using explicit sampled local art or exact supplied colors; they do not choose what is beautiful automatically.
+The current compiler implements centered, asymmetric split and wide-raster intro-panorama heroes, with optional compiler-owned fold and weave ornaments in centered/split composition and ruled ledger, evidence grid and split adjacent layouts; it uses locale-aware system font stacks by default. Optional [original local font packs](docs/fonts.md) bundle Fraunces + DM Sans for English and Wanted Sans Variable for Korean, each with the original OFL notice; separately supplied exact Space Grotesk + DM Sans and Bodoni Moda + DM Sans profiles are also available by explicit opt-in, with documented manual acquisition. [Font research](research/fonts.json) also records other free web-typeface candidates, not installed font availability. An explicit [paired intro/gallery profile](docs/workflow.md#explicit-paired-gallery-profile) joins a fixed reading rail to three contained evidence images; it is never selected automatically. The evidence catalog tracks additional mechanisms without activating them as untested layouts. [Approved subject-aware palettes](docs/palettes.md) are an optional controller feature, using explicit sampled local art or exact supplied colors; they do not choose what is beautiful automatically.
 
 For a controller-driven choice or a marker-bounded static source candidate, see [the local workflow](docs/workflow.md). Ornaments are opt-in decorative material geometry with no invented copy or media promises; the caller or actor chooses a supported technique only when it suits the topic. The [bounded local repair workflow](docs/repair.md) runs up to two explicitly supplied responses through fresh build and independent static checks, preserving the prior evidence and original inputs. It is not an in-place editor, arbitrary application merger, model API, or open-ended autonomous loop. The controller owns the trusted frame and explicit scope; the caller must review and apply any candidate separately.
 
@@ -42,7 +46,7 @@ The choice/panorama slice had 146 local host tests. The opt-in ornament slice ad
 
 Controller-authored English development artifacts tested the optional subject label in ordinary and canonical show/omit HTML at three managed widths each. The approved label was visible once before H1 when shown and absent when omitted. These role and layout observations are not a model or quality benchmark.
 
-Reference materials, recreated study pages, and generated development images are not distributed. Public references are for observation and analysis; elements and third-party licenses retain their own rights. The MIT license covers this project's authored material; the bundled unmodified font files retain their own family-specific SIL OFL 1.1 notices.
+Restricted reference materials and private reconstruction/development studies are not distributed; the public example provides a separately authored original art generator. Public references are for observation and analysis; elements and third-party licenses retain their own rights. The MIT license covers this project's authored material; the bundled unmodified font files retain their own family-specific SIL OFL 1.1 notices.
 
 ## Contributing
 
