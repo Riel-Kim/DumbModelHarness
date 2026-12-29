@@ -6,7 +6,8 @@ controller independently stages the exact files and their OFL notices.
 """
 from __future__ import annotations
 
-from .font_pack import FACES, PACK_ID, KO_PACK_ID, get_font_pack_manifest
+from .font_pack import (BODONI_PACK_ID, FACES, KO_PACK_ID, PACK_ID, SPACE_PACK_ID,
+                        get_font_pack_manifest)
 
 FONT_PREFIX = "fonts/"
 FONT_STYLE_ATTRIBUTE = "data-dmh-font-pack"
@@ -16,12 +17,28 @@ DISPLAY_STACK = f'"{DISPLAY_ALIAS}",serif'
 BODY_STACK = f'"{BODY_ALIAS}",sans-serif'
 KO_ALIAS = "DMH Wanted Sans Variable"
 KO_STACK = f'"{KO_ALIAS}",system-ui,sans-serif'
+SPACE_ALIAS = "DMH Space Grotesk"
+BODONI_ALIAS = "DMH Bodoni Moda"
+SPACE_STACK = f'"{SPACE_ALIAS}",sans-serif'
+BODONI_STACK = f'"{BODONI_ALIAS}",serif'
 
 # Face IDs, aliases, weights and formats are owned, not model inputs.
 _FACE_ALIASES = {
     "fraunces_bold": (DISPLAY_ALIAS, 700),
     "dm_sans_regular": (BODY_ALIAS, 400),
     "dm_sans_bold": (BODY_ALIAS, 700),
+}
+_NEW_EN_PROFILES = {
+    SPACE_PACK_ID: (SPACE_ALIAS, SPACE_STACK, {
+        "space_grotesk_bold": (SPACE_ALIAS, 700),
+        "dm_sans_regular": _FACE_ALIASES["dm_sans_regular"],
+        "dm_sans_bold": _FACE_ALIASES["dm_sans_bold"],
+    }),
+    BODONI_PACK_ID: (BODONI_ALIAS, BODONI_STACK, {
+        "bodoni_moda_bold": (BODONI_ALIAS, 700),
+        "dm_sans_regular": _FACE_ALIASES["dm_sans_regular"],
+        "dm_sans_bold": _FACE_ALIASES["dm_sans_bold"],
+    }),
 }
 _KO_FACE_ALIASES = {
     "wanted_sans_variable": (KO_ALIAS, (400, 1000)),
@@ -36,6 +53,8 @@ def _profile(pack_id: str):
         raise ValueError("font CSS requires an explicitly known pack ID")
     if pack_id == PACK_ID and manifest.format == "truetype":
         return manifest, _FACE_ALIASES
+    if pack_id in _NEW_EN_PROFILES and manifest.format == "truetype":
+        return manifest, _NEW_EN_PROFILES[pack_id][2]
     if pack_id == KO_PACK_ID and manifest.format == "woff2":
         return manifest, _KO_FACE_ALIASES
     raise ValueError("font CSS pack format differs from the fixed declaration")
@@ -44,12 +63,16 @@ def _profile(pack_id: str):
 def font_aliases(pack_id: str = PACK_ID) -> tuple[str, str]:
     """Body, display aliases in compiler role order (not actual selected faces)."""
     _profile(pack_id)
+    if pack_id in _NEW_EN_PROFILES:
+        return BODY_ALIAS, _NEW_EN_PROFILES[pack_id][0]
     return (BODY_ALIAS, DISPLAY_ALIAS) if pack_id == PACK_ID else (KO_ALIAS, KO_ALIAS)
 
 
 def font_stacks(pack_id: str = PACK_ID) -> tuple[str, str]:
     """Body, display CSS stacks in compiler role order; fallback isn't proof."""
     _profile(pack_id)
+    if pack_id in _NEW_EN_PROFILES:
+        return BODY_STACK, _NEW_EN_PROFILES[pack_id][1]
     return (BODY_STACK, DISPLAY_STACK) if pack_id == PACK_ID else (KO_STACK, KO_STACK)
 
 

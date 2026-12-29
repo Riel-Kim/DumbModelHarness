@@ -67,7 +67,7 @@ Select `--catalog-profile intro-gallery-rail` only for a standalone gallery task
 
 - Nonblank H1, lead, adjacent heading and adjacent lead; one action to `#dmh-adjacent`. No hero media, separate subject label, hero fact excerpts or optional UI labels.
 - Exactly three evidence records, each with a distinct declared local raster, meaningful alt text and natural width/height ratio 0.90–1.78 inclusive. Preserve their supplied order.
-- `constraints.allow_media: true`, explicit `allow_ornament: false`, and the locale's [pinned font pack and matching common fonted scope](fonts.md).
+- `constraints.allow_media: true`, explicit `allow_ornament: false`, and the previously qualified pinned font pack for the locale (`en_fraunces_dm` or `ko_wanted_variable`) with its matching [common fonted scope](fonts.md). Other optional packs do not extend this profile.
 - Common requirements: `media.hero` is `{"required":[],"optional":[],"max":0}`; each of the three evidence roles requires exactly its own asset ID, has no optional IDs and has `max: 1`. No whole-hero override.
 
 With your approved `gallery.brief.json`, `gallery.requirements.json` and a local `gallery-pack/assets/` directory, from the repository root:

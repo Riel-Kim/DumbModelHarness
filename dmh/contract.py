@@ -230,7 +230,7 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
         constraints["allow_ornament"] = _boolean(
             con["allow_ornament"], "brief.constraints.allow_ornament")
     if "font_pack" in con:
-        selected = _enum(con["font_pack"], {font_pack.PACK_ID, font_pack.KO_PACK_ID},
+        selected = _enum(con["font_pack"], font_pack.PACK_IDS,
                          "brief.constraints.font_pack")
         manifest = font_pack.get_font_pack_manifest(selected)
         if manifest is None:
