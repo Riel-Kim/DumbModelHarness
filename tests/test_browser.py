@@ -195,6 +195,100 @@ class BrowserSimulatedReceiptClassificationTests(unittest.TestCase):
         self.assertIn("runtime_solid_contrast", [d["code"] for d in errors])
         self.assertIn("runtime_solid_contrast_unobserved", [d["code"] for d in unknowns])
 
+    def test_missing_or_invalid_text_contrast_is_unknown(self):
+        variants = (None, {}, [], {"ratio": 5.5}, {"threshold": 4.5},
+                    {"ratio": True, "threshold": 4.5},
+                    {"ratio": "5.5", "threshold": 4.5},
+                    {"ratio": float("nan"), "threshold": 4.5},
+                    {"ratio": float("inf"), "threshold": 4.5},
+                    {"ratio": .9, "threshold": 4.5},
+                    {"ratio": 22, "threshold": 4.5},
+                    {"ratio": 5.5, "threshold": 2})
+        for value in variants:
+            with self.subTest(value=value):
+                self.view = _sim_profile()
+                self.view["initial"]["roles"][0]["contrast"] = value
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("runtime_solid_contrast_unobserved",
+                              [u["code"] for u in unknowns])
+        del self.view["initial"]["roles"][0]["contrast"]
+        errors, _, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertIn("runtime_solid_contrast_unobserved", [u["code"] for u in unknowns])
+
+    def test_missing_or_invalid_overlap_is_unknown_but_measured_hit_is_failure(self):
+        for value in (None, {}, "none", [None], [["headline:"]],
+                      [["headline:", "unknown:"]], [["headline:", 2]]):
+            with self.subTest(value=value):
+                self.view = _sim_profile()
+                self.view["initial"]["overlap"] = value
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("role_overlap_unobserved", [u["code"] for u in unknowns])
+        del self.view["initial"]["overlap"]
+        self.assertIn("role_overlap_unobserved", [u["code"] for u in self._assess()[2]])
+        self.view["initial"]["overlap"] = [None, ["headline:", "action:details"]]
+        errors, _, unknowns = self._assess()
+        self.assertIn("essential_role_overlap", [e["code"] for e in errors])
+        self.assertIn("role_overlap_unobserved", [u["code"] for u in unknowns])
+
+    def test_reachability_measurements_must_be_present_and_typed(self):
+        for field, values in (
+                ("count", (None, -1, True, "1", 1.0)),
+                ("hit", (None, {}, [], {"reachable": "true"}, {"reachable": 1})),
+                ("href", (None, 1)),
+                ("href_mismatch", (None, 1, "false"))):
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.view = _sim_profile()
+                    self.view["actions"][0][field] = value
+                    errors, _, unknowns = self._assess()
+                    self.assertEqual(errors, [])
+                    self.assertIn("action_reachability_unobserved",
+                                  [u["code"] for u in unknowns])
+        for field in ("count", "hit"):
+            self.view = _sim_profile()
+            del self.view["actions"][0][field]
+            self.assertIn("action_reachability_unobserved",
+                          [u["code"] for u in self._assess()[2]])
+        for change in ({"count": 0}, {"count": 2}, {"hit": {"reachable": False}},
+                       {"href_mismatch": True}, {"href": "#dmh-hero"}):
+            with self.subTest(change=change):
+                self.view = _sim_profile()
+                self.view["actions"][0].update(change)
+                errors, _, _ = self._assess()
+                self.assertIn("action_not_reachable", [e["code"] for e in errors])
+
+    def test_malformed_action_roster_preserves_other_measured_failure(self):
+        for value in (None, {}, [], {"id": 1}, {"id": None}):
+            with self.subTest(value=value):
+                self.view = _sim_profile()
+                self.view["actions"][0]["hit"]["reachable"] = False
+                self.view["actions"].insert(0, value)
+                errors, _, unknowns = self._assess()
+                self.assertIn("action_not_reachable", [e["code"] for e in errors])
+                self.assertIn("action_observation_roster", [u["code"] for u in unknowns])
+        self.view = _sim_profile()
+        self.view["actions"] = None
+        errors, _, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertIn("action_observation_roster", [u["code"] for u in unknowns])
+
+    def test_action_target_unknown_or_false_never_passes(self):
+        for value in (None, {}, [], {"hash": "#dmh-adjacent", "visible": True},
+                      {"hash": "#dmh-adjacent", "visible": 1, "unoccluded": True}):
+            with self.subTest(value=value):
+                self.view = _sim_profile()
+                self.view["actions"][0]["target"] = value
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("action_target_unobserved", [u["code"] for u in unknowns])
+        for key, value in (("visible", False), ("unoccluded", False), ("hash", "#dmh-hero")):
+            self.view = _sim_profile()
+            self.view["actions"][0]["target"][key] = value
+            self.assertIn("action_target_not_visible", [e["code"] for e in self._assess()[0]])
+
     def test_actual_action_and_focus_failures_not_hidden_as_warning(self):
         self.view["actions"][0]["target"]["unoccluded"] = False
         self.view["focus"][0]["focus_visible"] = False
