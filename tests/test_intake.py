@@ -67,6 +67,73 @@ class IntakeTests(unittest.TestCase):
         self.assertNotIn("brief.constraints.tone", paths)
         self.assertNotIn("brief.id", paths)
 
+    def test_pending_prompts_request_only_the_missing_fields(self):
+        examples = (
+            ("ko", "모서리 서가", "종이가 접힐 때, 면이 생긴다.", (
+                "다음 항목만 알려주세요: 페이지 목적; 페이지 내 이동 동작(없으면 빈 목록).",
+                "다음 항목만 알려주세요: 인접 섹션 제목; 인접 섹션 정보·예시(없으면 빈 목록).",
+                "다음 항목만 알려주세요: 사용할 파일 목록(없으면 빈 목록); 미디어 사용 허용 여부.",
+            )),
+            ("en", "Corner Shelf", "A fold makes a plane.", (
+                "Please supply only: page goal; local action list (empty if none).",
+                "Please supply only: adjacent section heading; adjacent information or examples (empty if none).",
+                "Please supply only: file list (empty if none); whether to allow media.",
+            )),
+        )
+        for locale, subject, headline, prompts in examples:
+            with self.subTest(locale=locale):
+                partial = {"locale": locale, "subject": subject,
+                           "copy": {"headline": headline}}
+                result = inspect_intake(partial)
+                self.assertEqual(result.status, "needs_owner_input")
+                self.assertEqual([(q.id, q.paths, q.prompt) for q in result.questions], [
+                    ("purpose", ("brief.goal", "brief.actions"), prompts[0]),
+                    ("content", ("brief.copy.adjacent_heading", "brief.evidence"), prompts[1]),
+                    ("media", ("brief.assets", "brief.constraints.allow_media"), prompts[2]),
+                ])
+                self.assertIsNone(result.brief)
+                self.assertIsNone(result.binding)
+
+    def test_nested_prompts_name_only_the_field_of_the_affected_record(self):
+        for locale, prefix, expected in (
+                ("ko", "다음 항목만 알려주세요: ", (
+                    "이동 동작 1의 버튼 문구", "정보 항목 1의 본문",
+                    "파일 1의 대체 텍스트", "파일 1의 사용 권리·라이선스")),
+                ("en", "Please supply only: ", (
+                    "action 1: link text", "evidence item 1: body",
+                    "file 1: alternative text", "file 1: usage rights or license"))):
+            for group, path, phrase in zip(
+                ("purpose", "content", "media", "media"),
+                ("brief.actions[0].label", "brief.evidence[0].body",
+                 "brief.assets[0].alt", "brief.assets[0].license"),
+                expected, strict=True,
+            ):
+                with self.subTest(locale=locale, path=path):
+                    if group == "media":
+                        b, identities = _media()
+                    else:
+                        b, identities = _brief(), None
+                    b["locale"] = locale
+                    requirements = _req(b, required=True) if path.endswith(".alt") else None
+                    if group == "purpose":
+                        b["actions"][0].pop("label")
+                    elif group == "content":
+                        b["evidence"][0].pop("body")
+                    elif path.endswith(".alt"):
+                        # A declared but empty required alt is detected after
+                        # initial field discovery and brief validation.
+                        b["assets"][0]["alt"] = ""
+                    else:
+                        b["assets"][0].pop("license")
+                        b["assets"][0].pop("width")
+                    result = inspect_intake(b, requirements=requirements, asset_identities=identities)
+                    self.assertEqual(result.status, "needs_owner_input")
+                    self.assertEqual([(q.id, q.paths, q.prompt) for q in result.questions],
+                                     [(group, (path,), prefix + phrase + ".")])
+                    if path.endswith(".license"):
+                        self.assertEqual(result.controller_pending, ("brief.assets[0].width",))
+                    self.assertIsNone(result.binding)
+
     def test_complete_owner_no_ask_and_exact_text(self):
         b = _brief()
         b["copy"]["headline"] = "  한 줄 <보기> & 확인  "

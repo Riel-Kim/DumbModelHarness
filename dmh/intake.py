@@ -112,17 +112,61 @@ def _add_missing(obj, keys, prefix, output, *, nullable=()):
 
 def _questions(locale, groups):
     korean = locale == "ko"
-    prompts = {
-        "purpose": ("어떤 주제와 목적, 언어 또는 이동 동작을 원하나요? 빈 동작 목록도 가능합니다."
-                    if korean else "What is the subject, goal, output language or local action? An empty action list is fine."),
-        "content": ("실제로 넣을 제목과 인접 섹션의 정보·예시를 알려주세요. 없는 항목은 없다고 정해 주세요."
-                    if korean else "Supply the headings and adjacent section details/examples. Explicitly confirm if there are none."),
-        "media": ("사용할 파일과 허용 범위·권리를 알려주세요. 이미지 없이 진행해도 됩니다."
-                  if korean else "Which approved files and media rights should this use? No-media is also fine."),
+    lang = 0 if korean else 1
+    labels = {
+        "brief.goal": ("페이지 목적", "page goal"),
+        "brief.locale": ("출력 언어", "output language"),
+        "brief.subject": ("주제", "subject"),
+        "brief.actions": ("페이지 내 이동 동작(없으면 빈 목록)", "local action list (empty if none)"),
+        "brief.copy.headline": ("메인 제목", "main heading"),
+        "brief.copy.adjacent_heading": ("인접 섹션 제목", "adjacent section heading"),
+        "brief.copy.adjacent_lead": ("인접 섹션 보조 문구", "adjacent supporting text"),
+        "brief.copy.hero_subject_label": ("표시할 주제명 문구", "literal subject label to display"),
+        "brief.evidence": ("인접 섹션 정보·예시(없으면 빈 목록)", "adjacent information or examples (empty if none)"),
+        "brief.assets": ("사용할 파일 목록(없으면 빈 목록)", "file list (empty if none)"),
+        "brief.constraints.allow_media": ("미디어 사용 허용 여부", "whether to allow media"),
     }
-    return tuple(IntakeQuestion(k, tuple(dict.fromkeys(v)), prompts[k])
-                 for k, v in groups.items() if v)
+    records = {
+        "actions": (("이동 동작", "action"), {
+            "id": ("식별자", "ID"),
+            "label": ("버튼 문구", "link text"),
+            "href": ("페이지 내 이동 대상", "local link target"),
+        }),
+        "evidence": (("정보 항목", "evidence item"), {
+            "id": ("식별자", "ID"),
+            "title": ("제목", "title"),
+            "body": ("본문", "body"),
+            "asset_id": ("사용 이미지 ID(없으면 null)", "image ID (null if none)"),
+        }),
+        "assets": (("파일", "file"), {
+            "alt": ("대체 텍스트", "alternative text"),
+            "license": ("사용 권리·라이선스", "usage rights or license"),
+        }),
+    }
 
+    def describe(path):
+        if path in labels:
+            return labels[path][lang]
+        match = re.fullmatch(r"brief\.(actions|evidence|assets)\[(\d+)\]\.([a-z_]+)", path)
+        if match:
+            group, index, field = match.groups()
+            kind, fields = records[group]
+            if field in fields:
+                number = int(index) + 1
+                if korean:
+                    return f"{kind[lang]} {number}의 {fields[field][lang]}"
+                return f"{kind[lang]} {number}: {fields[field][lang]}"
+        # A future missing path should remain explicit rather than guessed.
+        return path
+
+    prefix = "다음 항목만 알려주세요: " if korean else "Please supply only: "
+    questions = []
+    for group, missing in groups.items():
+        paths = tuple(dict.fromkeys(missing))
+        if paths:
+            prompt = prefix + "; ".join(describe(path) for path in paths) + "."
+            questions.append(IntakeQuestion(group, paths, prompt))
+    return tuple(questions)
 
 def _identities(brief, records):
     assets = {a["id"]: a for a in brief["assets"]}
