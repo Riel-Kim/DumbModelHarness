@@ -231,9 +231,18 @@ def _record_candidates(region, entry, all_entries, *, exclude_h1=False,
     } - set(phrases)
     candidates = {}
 
-    def matches(roots):
+    def matches(roots, unit):
         own_titles = {n.order for root in roots for n in _match_units(root, title)}
-        return (len(own_titles) == 1
+        title_matches = len(own_titles) == 1
+        if not title_matches and len(own_titles) == phrases.count(title):
+            # A separately presented label/body can intentionally repeat the
+            # title. Admit extra exact units only from one semantic title's
+            # seed, not from the repeated text or a shared multi-title group.
+            headings = [n for root in roots for n in _walk(root)
+                        if not n.hidden and (n.tag == "dt" or (_heading_level(n) or 0) >= 3)
+                        and n.visible_text() == title]
+            title_matches = len(headings) == 1 and _inside(unit, headings[0])
+        return (title_matches
                 and _has_phrases(_group_text(roots), phrases)
                 and not any(_match_units(root, other)
                             for root in roots for other in other_titles))
@@ -246,12 +255,12 @@ def _record_candidates(region, entry, all_entries, *, exclude_h1=False,
         by_unit = {}
         node = unit
         while node is not None and node is not region:
-            if node.tag in _GROUPS and matches((node,)):
+            if node.tag in _GROUPS and matches((node,), unit):
                 roots = (node,)
                 by_unit[_orders(roots)] = roots
             node = node.parent
         roots = _sibling_group(unit, region)
-        if roots and matches(roots):
+        if roots and matches(roots, unit):
             by_unit[_orders(roots)] = roots
 
         # The text copy can be in a nested wrapper, with its matching semantic

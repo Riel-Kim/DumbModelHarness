@@ -111,6 +111,43 @@ def ordinary(b, *, hero_media=True, evidence_media=True, order=(0, 1),
             + "</p>" + "".join(cards) + "</section></main></body></html>")
 
 
+def repeated_price_fixture(price_label="무료"):
+    """A fictional Korean service: tier name and price may be the same literal."""
+    b, _, req = fixture()
+    b.update(id="fictional-paper-plan-repeat", locale="ko",
+             goal="가상의 종이 기록 서비스 예시 요금제를 비교하는 정적 소개 페이지",
+             subject="접은 기록", audience="종이 기록에 관심 있는 독자",
+             copy={"headline": "기록은 한 장에서 시작합니다.",
+                   "lead": "가상의 종이 기록 서비스 요금제 비교입니다. 실제 결제는 제공하지 않습니다.",
+                   "adjacent_heading": "세 가지 예시 요금제",
+                   "adjacent_lead": "기록 방식에 따라 구성을 비교합니다."},
+             actions=[{"id": "plans", "label": "예시 요금제 보기", "href": "#dmh-adjacent"}],
+             assets=[], constraints={"allow_media": False, "tone": "절제된 편집 디자인",
+                                     "preserve_marker_scope": True},
+             evidence=[
+                 {"id": "free", "title": "무료", "label": price_label,
+                  "body": "개인 기록을 살펴보는 가상의 기본 구성입니다.", "asset_id": None},
+                 {"id": "studio", "title": "작업실", "label": "월 9,000원",
+                  "body": "여러 기록을 정리하는 가상의 구성입니다.", "asset_id": None},
+                 {"id": "group", "title": "모임", "label": "월 15,000원",
+                  "body": "함께 작성하는 상황을 가정한 구성입니다.", "asset_id": None},
+             ])
+    req["brief_id"] = b["id"]
+    req["fixed_copy"] = deepcopy(b["copy"])
+    req["copy"]["optional_ui_labels"] = []
+    req["media"] = {
+        "hero": {"required": [], "optional": [], "max": 0},
+        "evidence": [{"id": item["id"], "required": [], "optional": [], "max": 0}
+                     for item in b["evidence"]],
+    }
+    return b, req
+
+
+def ordinary_prices(b, *, order=(0, 1, 2), combine=False, nested_copy=False):
+    return ordinary(b, hero_media=False, order=order, action_order=(0,),
+                    combine=combine, nested_copy=nested_copy).replace("lang='en'", "lang='ko'")
+
+
 def codes(result):
     return {row["code"] for row in result["hard_errors"]}
 
@@ -248,6 +285,92 @@ class CommonSemanticEvaluationTests(unittest.TestCase):
         b["evidence"][0]["label"] = ""
         req["fixed_copy"] = deepcopy(b["copy"])
         self.assertEqual(semantic_check(b, ordinary(b), req)["static_status"], "pass")
+
+
+class RepeatedEvidenceLiteralTests(unittest.TestCase):
+    def test_explicit_repeat_in_tier_title_and_price_preserves_all_choices(self):
+        from dmh.choice import freeze_plan
+        from dmh.compiler import compile_page
+        from dmh.checks import static_check
+
+        for price in ("무료", "0원"):
+            with self.subTest(price=price):
+                b, req = repeated_price_fixture(price)
+                before = deepcopy((b, req))
+                frame = freeze_plan(b, requirements=req)
+                self.assertEqual(frame.eligible_choice_ids, ("p1", "p2", "p3", "p4"))
+                for card in frame.plan["choices"]:
+                    html = compile_page(b, card["recipe"])
+                    self.assertEqual(static_check(b, card["recipe"], html)["static_status"], "pass")
+                    result = semantic_check(b, html, req)
+                    self.assertEqual(result["static_status"], "pass", result)
+                    self.assertEqual(result["hard_error_count"], 0)
+                    self.assertEqual(result["review_required_count"], 0)
+                    self.assertFalse(result["verified_delivery"])
+                for combine, nested in ((False, False), (True, False), (True, True)):
+                    result = semantic_check(
+                        b, ordinary_prices(b, combine=combine, nested_copy=nested), req)
+                    self.assertEqual(result["static_status"], "pass", result)
+                self.assertEqual((b, req), before)
+
+    def test_approved_title_body_repeat_in_inline_paragraph_remains_valid(self):
+        b, req = repeated_price_fixture("요금")
+        b["evidence"][0]["body"] = "무료"
+        # In ordinary inline copy the body is not a separate exact unit.
+        # It was already covered by distinct phrase spans before this change.
+        for combined in (False, True):
+            with self.subTest(combined=combined):
+                artifact = ordinary_prices(b, combine=combined)
+                result = semantic_check(b, artifact, req)
+                self.assertEqual(result["static_status"], "pass", result)
+
+    def test_repeated_slot_missing_surplus_unassociated_duplicate_or_order_never_passes(self):
+        b, req = repeated_price_fixture()
+        good = ordinary_prices(b)
+        repeated = "<p>무료</p>"
+        self.assertEqual(good.count(repeated), 1)
+        missing = good.replace(repeated, "", 1)
+        surplus = good.replace(repeated, repeated + repeated, 1)
+        misplaced = missing.replace("<h3>작업실</h3>", "<h3>작업실</h3>" + repeated, 1)
+        for name, html in (
+                ("missing repeated slot", missing), ("surplus repeated slot", surplus),
+                ("misplaced repeated slot", misplaced),
+                ("duplicate presenter", ordinary_prices(b, order=(0, 1, 2, 0))),
+                ("wrong order", ordinary_prices(b, order=(1, 0, 2)))):
+            with self.subTest(name=name):
+                self.assertNotEqual(semantic_check(b, html, req)["static_status"], "pass")
+
+    def test_shared_titles_and_other_slot_collisions_preserve_disjoint_records(self):
+        b, req = repeated_price_fixture()
+        b["evidence"][1].update(title="무료", body="무료")
+        b["evidence"][2]["label"] = "무료"
+        good = ordinary_prices(b)
+        result = semantic_check(b, good, req)
+        self.assertEqual(result["static_status"], "pass", result)
+        # A title from a separate record must not discharge the missing
+        # repeated occurrence inside the first record.
+        self.assertNotEqual(semantic_check(
+            b, good.replace("<p>무료</p>", "", 1), req)["static_status"], "pass")
+        self.assertNotEqual(semantic_check(
+            b, ordinary_prices(b, order=(1, 0, 2)), req)["static_status"], "pass")
+
+    def test_repeated_price_with_required_media_still_requires_the_exact_roles(self):
+        b, req = repeated_price_fixture()
+        media, _, _ = fixture()
+        b["assets"] = [a for a in media["assets"] if a["id"] in ("fan", "loop")]
+        b["constraints"]["allow_media"] = True
+        for index, identity in enumerate(("fan", "loop")):
+            b["evidence"][index]["asset_id"] = identity
+            req["media"]["evidence"][index].update(required=[identity], max=1)
+        good = ordinary_prices(b, combine=True, nested_copy=True)
+        result = semantic_check(b, good, req)
+        self.assertEqual(result["static_status"], "pass", result)
+        a, z = img(b, "fan"), img(b, "loop")
+        swapped = good.replace(a, "SWAP_MEDIA_TOKEN").replace(z, a).replace("SWAP_MEDIA_TOKEN", z)
+        for html in (swapped, good.replace(a, "", 1)):
+            result = semantic_check(b, html, req)
+            self.assertNotEqual(result["static_status"], "pass", result)
+            self.assertIn("media_role", codes(result))
 
 
 class FontCommonSemanticEvaluationTests(unittest.TestCase):
