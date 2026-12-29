@@ -121,11 +121,31 @@ _MARKER_DEFAULTS_INSERTION = """
 """
 
 
+# The exact reviewed split-decision addition, independent of compiler constants.
+_PANORAMA_SPLIT_TITLE_INSERTION = """
+[data-dmh-root] .dmh-panorama-split-decision .dmh-panorama-intro > .dmh-claim { align-self:start; }
+"""
+
+
+def _without_panorama_split_title(html):
+    close = "</style>\n<main data-dmh-root"
+    tail = _PANORAMA_SPLIT_TITLE_INSERTION + close
+    if html.count(_PANORAMA_SPLIT_TITLE_INSERTION) != 1 or html.count(tail) != 1:
+        raise AssertionError("expected one exact split-decision title style suffix")
+    return html.replace(tail, close, 1)
+
+
 def _without_marker_defaults(fragment):
-    tail = _MARKER_DEFAULTS_INSERTION + "\n</style>\n"
+    suffix = "\n</style>\n"
+    if _PANORAMA_SPLIT_TITLE_INSERTION in fragment:
+        # Preserve the title correction when comparing marker and page output.
+        # Validate the exact suffix, not arbitrary intervening CSS.
+        _without_panorama_split_title(fragment)
+        suffix = "\n" + _PANORAMA_SPLIT_TITLE_INSERTION + "</style>\n"
+    tail = _MARKER_DEFAULTS_INSERTION + suffix
     if fragment.count(tail) != 1:
         raise AssertionError("expected exactly one scoped marker-only defaults block")
-    return fragment.replace(tail, "\n</style>\n", 1)
+    return fragment.replace(tail, suffix, 1)
 
 
 class CompilerTests(unittest.TestCase):
@@ -465,6 +485,38 @@ class PanoramaCompilerTests(unittest.TestCase):
     def _panorama_recipe(brief):
         return _recipe(brief, hero_layout="intro_panorama", hero_variant="image",
                        adjacent_layout="split", adjacent_variant="image")
+
+    def test_panorama_split_title_only_exact_preimage_across_modes_and_scopes(self):
+        # Full page and marker-region pins from the immediately preceding
+        # compiler. Only split-decision output may add the reviewed rule.
+        self.assertEqual(len(_PANORAMA_SPLIT_TITLE_INSERTION.encode("utf-8")), 101)
+        for locale, mode, page_digest, fragment_digest in (
+            ("en", "center", "b40588144fd981b62fe8170ba36678817bf431e2864f7abebfd7d6004b6e1d89",
+             "6b062cdc3537766e0e01d593c875af6a9ea3132e48213e3b82eebc4e485c269e"),
+            ("en", "split_decision", "e99cb0726ed096c8611fa5e49dd53ab18ec15232667afb7f064a17e79471dc66",
+             "1b745d0cb670474ddb6a08b704a50b7dccabd17432901d0ae10ed1bb7d021647"),
+            ("ko", "center", "3cc0548daa82adfd2a951929733cc8354f1bd8be81eca1a33d9cc1702cd87d65",
+             "520c180ad6609dbc599e2bf1f2a9ebec48f3491e4110d2496b89cee7583dc4fe"),
+            ("ko", "split_decision", "997690a9848f204f274f8549fedf9fda47fc41d96ba39f006fb5dfd05606261a",
+             "e0487c0f274de424c256f7a72e49bd13cc6a83f400af5f40cb3510b14478eb37"),
+        ):
+            with self.subTest(locale=locale, mode=mode):
+                b = self._panorama_brief(locale)
+                r = self._panorama_recipe(b)
+                r["hero"]["knobs"] = {"intro_mode": mode}
+                before = copy.deepcopy((b, r))
+                page, fragment = compile_page(b, r), compile_fragment(b, r)
+                region = page.split('<body style="margin:0">\n', 1)[1]
+                self.assertEqual(region, _without_marker_defaults(fragment) + "\n</body></html>\n")
+                self.assertEqual((b, r), before)
+                if mode == "split_decision":
+                    page = _without_panorama_split_title(page)
+                    fragment = _without_panorama_split_title(fragment)
+                else:
+                    self.assertNotIn(_PANORAMA_SPLIT_TITLE_INSERTION, page)
+                    self.assertNotIn(_PANORAMA_SPLIT_TITLE_INSERTION, fragment)
+                self.assertEqual(hashlib.sha256(page.encode("utf-8")).hexdigest(), page_digest)
+                self.assertEqual(hashlib.sha256(fragment.encode("utf-8")).hexdigest(), fragment_digest)
 
     def test_panorama_split_real_intro_before_full_image_and_exact_roles(self):
         brief = self._panorama_brief()
@@ -882,6 +934,8 @@ class OrnamentCompilerTests(unittest.TestCase):
             r["hero"]["knobs"] = {"intro_mode": mode}
             before = compile_page(b, r)
             legacy = _without_standalone_canvas_style(before, b, r)
+            if mode == "split_decision":
+                legacy = _without_panorama_split_title(legacy)
             self.assertEqual(hashlib.sha256(legacy.encode()).hexdigest(), digest)
             for permission in (False, True):
                 b["constraints"]["allow_ornament"] = permission

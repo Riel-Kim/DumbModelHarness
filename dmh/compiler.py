@@ -691,6 +691,13 @@ _PANORAMA_CSS = """
 """
 
 
+# Align the split intro's headline at the start of its existing decision band.
+# Centered panoramas and all unrelated layouts retain their exact CSS bytes.
+_PANORAMA_SPLIT_TITLE_CSS = """
+[data-dmh-root] .dmh-panorama-split-decision .dmh-panorama-intro > .dmh-claim { align-self:start; }
+"""
+
+
 # Mixed evidence respects the actual source modality and the owner order.
 # Contiguous same-modality runs are broken into exact-size rows; singleton
 # media is a whole-image editorial split, singleton text a compact reading
@@ -1780,7 +1787,11 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any], *,
                            "aspect-ratio:.9;", "aspect-ratio:" + _number(band / 100) + ";", 1))
     if marker_scope:
         stylesheet += _MARKER_DEFAULTS_CSS
-    return "<style>\n" + stylesheet + "\n</style>\n" + root
+    stylesheet += "\n"
+    if (recipe["hero"]["layout"] == "intro_panorama"
+            and recipe["hero"]["knobs"]["intro_mode"] == "split_decision"):
+        stylesheet += _PANORAMA_SPLIT_TITLE_CSS
+    return "<style>\n" + stylesheet + "</style>\n" + root
 
 
 def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
