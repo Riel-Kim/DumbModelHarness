@@ -216,5 +216,41 @@
     "model efficacy",
     "public replay of the private studies"
   ],
-  "next": "Predeclare additional original subjects with long/short EN/KR proof and 2/4 records, compare same-content ledger against compact grid at 1363/820/390, independently measure visible role bounds, wrap, contrast, CTA/focus and first meaningful evidence. Test actual demonstrator separately before claiming proof-cascade transfer."
+  "next": "Predeclare additional original subjects with long/short EN/KR proof and 2/4 records, compare same-content ledger against compact grid at 1363/820/390, independently measure visible role bounds, wrap, contrast, CTA/focus and first meaningful evidence. Test actual demonstrator separately before claiming proof-cascade transfer.",
+  "supplemental_transfer": {
+    "kind": "additional_original_transfer.v1",
+    "scope": "Two predeclared fictional topics: English 2 records; Korean 4. Locale/count confounded; no model calls, no changes to prior studies.",
+    "controls": "Same exact hero, lead, copy/order, CTA, fonts and palette within each pair. Ledger facts .33 label weight/24px padding; equal grid facts 2 columns/16px gap/weight1.",
+    "profile_columns": ["topic","viewport_w","viewport_h","ledger_heights","grid_heights","ledger_doc_h","grid_doc_h","ledger_first_y","grid_first_y","ledger_last_start_y","grid_last_start_y","ledger_body_lines","grid_body_lines","ledger_record_w","grid_record_w"],
+    "profiles": [
+      ["en-two",1363,936,[108.39,161.17],[111.95,191.13],1273,1193,893.94,892.94,1002.33,892.94,[1,3],[1,4],1203.53,593.77],
+      ["en-two",820,844,[105.39,210.95],[103.94,284.27],1068,1035,686.36,685.36,791.75,685.36,[1,5],[1,7],718.09,351.05],
+      ["en-two",390,844,[134.38,313.7],[103.94,284.27],1125,1080,613.05,612.05,747.42,731.98,[1,7],[1,7],334.47,334.47],
+      ["ko-four",1363,936,[109.39,135.78,109.39,135.78],[111.95,138.34,111.95,164.73],1514,1341,914.31,913.31,1268.88,1067.66,[1,2,1,2],[1,2,1,3],1203.53,593.77],
+      ["ko-four",820,844,[105.39,131.78,105.39,184.56],[103.94,156.72,103.94,209.5],1282,1136,689.31,688.31,1031.88,861.03,[1,2,1,4],[1,3,1,5],718.09,351.05],
+      ["ko-four",390,844,[134.38,187.16,134.38,239.94],[103.94,156.72,103.94,209.5],1382,1307,622.33,621.33,1078.23,1033.92,[1,3,1,5],[1,3,1,5],334.47,334.47]
+    ],
+    "units": "CSS px except body line counts; viewport client=scroll widths 1348/805/375. All 12 profiles settled fonts loaded.",
+    "bounded_geometry": "Four exact original candidates passed common static checks; all 12 managed profiles preserved ordered required role rosters (11 EN, 17 KO per profile), without observed positive leaf overlap or horizontal overflow. Aggregate document fonts loaded, local CTA reached, and narrow tail content could be seen by ordinary scroll. Individual glyph identity remains UNOBSERVED.",
+    "tradeoff": "First record page y differs by 1px with the same measured hero. Grid brings the last record start earlier and shortens the document by EN 80/33/45px, KO 173/146/75px. Ledger long final body wraps fewer lines at desk/tablet; equal narrow body line counts. Both viable static structures; no human preference, reference-grade aesthetics, model efficacy or full accessibility claim.",
+    "previous_ledger_measurements": {"profiles":9,"repeated_record_boxes":27,"outside_64_to_105px":27,"min_px":105.39,"max_px":168.77},
+    "new_ledger_measurements": {"profiles":6,"repeated_record_boxes":18,"outside_64_to_105px":18,"min_px":105.39,"max_px":313.7},
+    "pooled_limit": "45/45 observed boxes outside hypothesized range across five authored topics and repeated profiles; not 45 independent examples. Content-driven growth remains appropriate, no fixed cap supported.",
+    "demonstration_field_ratio": "UNKNOWN: no separately measured proof field intentionally present. Do not substitute hero height or intro spacing, add a fake inspector, or infer reference behavior.",
+    "contrast_and_keyboard": {
+      "scope": "Subsequent computed solid-color and actual keyboard-link observations on these same 12 profiles only; not a new sample or exhaustive accessibility assessment.",
+      "method": "Computed text foreground and actual ancestor backgrounds were composited over an opaque solid background; unresolved, nonsolid, filter or blend cases would remain UNKNOWN. Relative sRGB luminance ratio, not sampled pixels.",
+      "role_observations": {
+        "total": 168,
+        "en": 66,
+        "ko": 102,
+        "at_or_above_4_5": 168,
+        "unknown": 0,
+        "minimum_ratio": 6.73823,
+        "cta_ratio": 8.10638
+      },
+      "keyboard": "12/12 CTA links focused with focus-visible true and solid 3px outline, 4px offset; Enter navigated to the exact local adjacent target, which intersected each viewport. Not a sequential tab-order, device or complete keyboard audit."
+    },
+    "next": "A separate original brief must require a meaningful demonstrator and observable actual state before the interactive proof-cascade hypothesis can be retested. No fixed row cap or new inspector is qualified."
+  }
 }
