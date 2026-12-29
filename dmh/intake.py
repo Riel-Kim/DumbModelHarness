@@ -14,14 +14,14 @@ import re
 
 from .contract import (
     ContractError, MAX_JSON_BYTES, MAX_ACTIONS, MAX_EVIDENCE, MAX_ASSETS,
-    LOCAL_ANCHORS, validate_brief,
+    LOCAL_ANCHORS, ORDERED_PURPOSE, validate_brief,
 )
 from .evaluation import _requirements
 
 _BRIEF = {"schema", "id", "locale", "goal", "subject", "audience", "copy",
           "actions", "assets", "evidence", "constraints"}
 _COPY = {"headline", "lead", "adjacent_heading", "adjacent_lead", "hero_subject_label"}
-_CONSTRAINTS = {"allow_media", "tone", "preserve_marker_scope", "allow_ornament", "font_pack"}
+_CONSTRAINTS = {"allow_media", "tone", "preserve_marker_scope", "allow_ornament", "font_pack", "evidence_purpose"}
 _ACTION = {"id", "label", "href"}
 _EVIDENCE = {"id", "title", "body", "label", "asset_id"}
 _ASSET = {"id", "path", "alt", "license", "width", "height", "focal_x", "focal_y"}
@@ -110,7 +110,7 @@ def _add_missing(obj, keys, prefix, output, *, nullable=()):
             output.append(prefix + key)
 
 
-def _questions(locale, groups):
+def _questions(locale, groups, *, ordered=False):
     korean = locale == "ko"
     lang = 0 if korean else 1
     labels = {
@@ -119,6 +119,8 @@ def _questions(locale, groups):
         "brief.subject": ("주제", "subject"),
         "brief.actions": ("페이지 내 이동 동작(없으면 빈 목록)", "local action list (empty if none)"),
         "brief.copy.headline": ("메인 제목", "main heading"),
+        "brief.copy.lead": ("보조 문구", "supporting text"),
+        "brief.constraints.evidence_purpose": ("순서형 설명 여부(일반이면 항목 생략)", "ordered instruction purpose (omit the field for ordinary evidence)"),
         "brief.copy.adjacent_heading": ("인접 섹션 제목", "adjacent section heading"),
         "brief.copy.adjacent_lead": ("인접 섹션 보조 문구", "adjacent supporting text"),
         "brief.copy.hero_subject_label": ("표시할 주제명 문구", "literal subject label to display"),
@@ -136,6 +138,7 @@ def _questions(locale, groups):
             "id": ("식별자", "ID"),
             "title": ("제목", "title"),
             "body": ("본문", "body"),
+            "label": ("단계 이름", "stage label"),
             "asset_id": ("사용 이미지 ID(없으면 null)", "image ID (null if none)"),
         }),
         "assets": (("파일", "file"), {
@@ -143,6 +146,16 @@ def _questions(locale, groups):
             "license": ("사용 권리·라이선스", "usage rights or license"),
         }),
     }
+
+    if ordered:
+        labels.update({
+            "brief.actions": ("인접 섹션으로 이동하는 동작 1개", "one local action to the adjacent section"),
+            "brief.evidence": ("순서가 있는 단계 3개", "three stages in supplied order"),
+            "brief.assets": ("단계별로 사용할 서로 다른 파일 3개", "three distinct stage image files"),
+            "brief.constraints.allow_media": ("단계 이미지 3개의 사용 허용 여부", "whether to permit the three stage images"),
+        })
+        records["evidence"][1]["asset_id"] = ("필수 단계 이미지 ID", "required stage image ID")
+        records["actions"][1]["href"] = ("인접 섹션 이동 대상(#dmh-adjacent)", "adjacent link target (#dmh-adjacent)")
 
     def describe(path):
         if path in labels:
@@ -254,6 +267,23 @@ def inspect_intake(partial: dict, *, origin: str = "owner", requirements: dict |
         b["constraints"] = con
         con.setdefault("tone", "")
         con.setdefault("preserve_marker_scope", True)
+        ordered = con.get("evidence_purpose") == ORDERED_PURPOSE
+        if "evidence_purpose" in con:
+            if _needed(con["evidence_purpose"]):
+                purpose.append("brief.constraints.evidence_purpose")
+            elif not ordered or type(con["evidence_purpose"]) is not str:
+                raise ContractError("brief.constraints.evidence_purpose: expected ordered_instructions")
+        if ordered:
+            # Known incompatible rosters cannot be repaired by asking for
+            # unrelated missing copy; omitted lists retain normal questions.
+            if (isinstance(b.get("evidence"), list) and len(b["evidence"]) != 3
+                    or isinstance(b.get("assets"), list) and len(b["assets"]) != 3):
+                raise ContractError("ordered instructions require exactly three stages and images")
+            _add_missing(copy, {"lead", "adjacent_lead"}, "brief.copy.", content)
+            for i, e in enumerate(b.get("evidence") or []):
+                _add_missing(e, {"label", "asset_id"}, f"brief.evidence[{i}].", content)
+            if con.get("allow_media") is False:
+                raise ContractError("ordered instructions require explicit permitted images")
         if con["preserve_marker_scope"] is not True:
             raise ContractError("brief.constraints.preserve_marker_scope must be true")
         if "assets" not in b or b["assets"] is None:
@@ -267,7 +297,7 @@ def inspect_intake(partial: dict, *, origin: str = "owner", requirements: dict |
                 con["allow_media"] = False
             for i, item in enumerate(assets):
                 a = _object(item, _ASSET, f"brief.assets[{i}]")
-                if "alt" not in a or a["alt"] is None:
+                if "alt" not in a or a["alt"] is None or ordered and _needed(a["alt"]):
                     media.append(f"brief.assets[{i}].alt")
                 _add_missing(a, {"license"}, f"brief.assets[{i}].", media)
                 _add_missing(a, _ASSET - {"alt", "license"}, f"brief.assets[{i}].", pending)
@@ -275,7 +305,7 @@ def inspect_intake(partial: dict, *, origin: str = "owner", requirements: dict |
             media.append("brief.constraints.allow_media")
         elif type(con["allow_media"]) is not bool:
             raise ContractError("brief.constraints.allow_media: expected boolean")
-        questions = _questions(b.get("locale"), groups)
+        questions = _questions(b.get("locale"), groups, ordered=ordered)
         if questions or pending:
             return IntakeResult("needs_owner_input" if questions else "needs_controller_input",
                                 questions, tuple(dict.fromkeys(pending)))
@@ -288,11 +318,21 @@ def inspect_intake(partial: dict, *, origin: str = "owner", requirements: dict |
                            if a["id"] in required and not a["alt"].strip()]
             if missing_alt:
                 groups["media"].extend(missing_alt)
-                return IntakeResult("needs_owner_input", _questions(normalized["locale"], groups))
+                return IntakeResult("needs_owner_input", _questions(normalized["locale"], groups, ordered=ordered))
+        if ordered:
+            from .catalog import ordered_stream_requirements_eligible
+            if req is None:
+                pending.append("requirements")
+            elif not ordered_stream_requirements_eligible(normalized, req):
+                raise ContractError("ordered instructions require exact mandatory common stage image roles")
         records = _identities(normalized, None if asset_identities is None
                               else json.loads(_bytes(asset_identities)))
         if records is None:
-            return IntakeResult("needs_controller_input", controller_pending=("asset_identities",),
+            pending.append("asset_identities")
+        elif ordered and len({r["sha256"] for r in records}) != 3:
+            raise ContractError("ordered instructions require distinct stage image file identities")
+        if pending:
+            return IntakeResult("needs_controller_input", controller_pending=tuple(pending),
                                 brief=normalized)
         hashes = {"brief_sha256": _digest(normalized),
                   "requirements_sha256": None if req is None else _digest(req),

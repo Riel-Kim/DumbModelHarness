@@ -12,6 +12,7 @@ from hashlib import sha256
 import json
 import math
 
+from . import catalog
 from .browser import _PROFILES, _assess_profile
 from .checks import static_check
 from .choice import (ChoicePrequalificationError, FrozenPlan, MAX_SUBMISSION_BYTES, _checked_frame,
@@ -187,6 +188,8 @@ def _frame_options(frame, requirements, whole_hero_asset_id):
     source_plan = frame.source_plan
     if type(source_plan) is not dict:
         raise ContractError("repair: malformed frozen source plan")
+    if source_plan.get("catalog_profile") == catalog.ORDERED_PROFILE:
+        raise ContractError("repair: ordered stream profile repair is held; use direct freeze/resolve/build/check/evaluate")
     if "requirements_sha256" in source_plan:
         if type(requirements) is not dict:
             raise ContractError("repair: explicit frame-bound requirements required")

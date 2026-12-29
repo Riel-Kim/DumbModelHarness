@@ -693,6 +693,50 @@ def _rail_check(page, hero, adjacent, brief, recipe, entries, assets, font_node,
         errors.append(_issue("rail_contain_declaration", "expected dedicated natural-size contain declarations without a conflicting explicit fit", "adjacent"))
 
 
+def _ordered_stream_check(page, adjacent, entries, assets, errors):
+    """Producer-only structural witness, not a rendered-layout assertion."""
+    def has_class(node, value):
+        return value in (node.attrs.get("class") or "").split()
+
+    if (not has_class(adjacent, "dmh-adjacent-ordered-stream") or len(adjacent.children) != 1
+            or not has_class(adjacent.children[0], "dmh-inner")
+            or len(adjacent.children[0].children) != 2):
+        errors.append(_issue("ordered_stream_scope", "expected the fixed ordered instruction region", "adjacent"))
+        return
+    header, group = adjacent.children[0].children
+    records = [n for n in page.nodes if n.attrs.get("data-role") == "evidence" or "data-evidence-id" in n.attrs]
+    images = [n for n in page.nodes if n.tag == "img" or n.attrs.get("data-role") == "image"
+              or "data-asset-id" in n.attrs]
+    if (header.tag != "header" or header.hidden or group.tag != "div" or group.hidden
+            or not has_class(group, "dmh-evidence-grid") or records != group.children
+            or len(records) != 3 or len(images) != 3
+            or [r.attrs.get("data-evidence-id") for r in records] != [e["id"] for e in entries]):
+        errors.append(_issue("ordered_stream_scope", "expected three ordered stage articles and images only", "adjacent"))
+        return
+    for entry, record, image in zip(entries, records, images):
+        if (record.tag != "article" or record.hidden or record.attrs.get("data-role") != "evidence"
+                or len(record.children) != 2):
+            errors.append(_issue("ordered_stream_stage", "expected a visible copy-first stage article", "adjacent"))
+            continue
+        copy, figure = record.children
+        expected = [("h3", "evidence-title", entry["title"]),
+                    ("p", "evidence-label", entry["label"]),
+                    ("p", "evidence-body", entry["body"])]
+        actual = [(n.tag, n.attrs.get("data-role"), n.visible_text()) for n in copy.children]
+        asset = assets[entry["asset_id"]]
+        wanted = {"data-role": "image", "data-asset-id": asset["id"], "src": asset["path"],
+                  "alt": asset["alt"], "width": str(asset["width"]), "height": str(asset["height"])}
+        literal = _normal(" ".join(value for _, _, value in expected))
+        if (copy.tag != "div" or copy.hidden or not has_class(copy, "dmh-evidence-copy")
+                or actual != [(tag, role, _normal(value)) for tag, role, value in expected]
+                or any(n.hidden for n in copy.children)
+                or record.visible_text() != literal
+                or figure.tag != "figure" or figure.hidden or figure.attrs.get("data-role") != "evidence-media"
+                or figure.children != [image] or image.tag != "img" or image.hidden
+                or any(image.attrs.get(k) != v for k, v in wanted.items())):
+            errors.append(_issue("ordered_stream_stage", "stage copy, order or linked image differs", "adjacent"))
+
+
 def static_check(brief, recipe, html):
     """Check actual markup against locked roles; success is static only."""
     errors, warnings = [], []
@@ -810,6 +854,8 @@ def static_check(brief, recipe, html):
                 url = (match.group(2) if match.group(1) else match.group(3)).strip()
                 if recipe["hero"]["layout"] == "intro_gallery_rail":
                     errors.append(_issue("rail_media_scope", "rail gallery images must be semantic img elements", role))
+                elif adjacent_recipe["layout"] == "ordered_stream":
+                    errors.append(_issue("ordered_stream_scope", "stage images must be semantic img elements", role))
                 elif variant == "mixed" and url in paths:
                     errors.append(_issue("mixed_media_scope", "mixed role images must be semantic img elements", role))
                 elif url not in paths and not (url.startswith("#") and len(ids.get(url[1:], [])) == 1):
@@ -889,6 +935,8 @@ def static_check(brief, recipe, html):
 
     _subject_label_check(page, hero, brief, recipe, errors)
     _rail_check(page, hero, adjacent, brief, recipe, entries, assets, font_node, errors, warnings)
+    if adjacent_recipe["layout"] == "ordered_stream":
+        _ordered_stream_check(page, adjacent, entries, assets, errors)
 
     # The locked content slots above are hard checks.  Unmapped authored
     # prose is only a review warning, not a purported factuality classifier.

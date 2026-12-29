@@ -1,0 +1,21 @@
+{
+  "schema": "dmh.catalog.ordered_stream_extension.v1",
+  "base_sha256": "2b52881bdd44344873bff05c11c1abdad85a2e659bb8a3baeff09cf30ed809d6",
+  "region": {
+    "layout": "ordered_stream",
+    "variants": [
+      "image"
+    ],
+    "evidence_ids": [
+      "F16B",
+      "F19B",
+      "L3-13",
+      "L5-G"
+    ],
+    "observed": [
+      "A fixed, explicitly supplied instructional purpose uses three ordered text and whole-source image stages.",
+      "Consistent copy-first stage rows are measured in original illustrated controls; no automatic process inference or general visual-quality claim."
+    ],
+    "params": {}
+  }
+}

@@ -96,9 +96,8 @@ def _variables(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
             ("--dmh-ledger-value-fr", _number(1 - ak["label_weight"]) + "fr"),
             ("--dmh-row-pad", _number(ak["row_pad_px"]) + "px"),
         ]
-    elif adjacent["layout"] == "intro_gallery_rail":
-        # The paired gallery has exactly three equal records and shares the
-        # hero's rail tokens; no independently editable adjacent geometry.
+    elif adjacent["layout"] in {"intro_gallery_rail", "ordered_stream"}:
+        # Both fixed profiles have no independently editable adjacent geometry.
         pass
     elif adjacent["layout"] == "evidence_grid" and adjacent["variant"] == "mixed":
         # Per-row track count and any singleton image ratio are derived from
@@ -686,6 +685,29 @@ _PANORAMA_CSS = """
   [data-dmh-root] .dmh-panorama-intro h1,
   [data-dmh-root] .dmh-panorama-center .dmh-panorama-intro h1 {
     font-size:var(--dmh-title);
+  }
+}
+"""
+
+
+# Only the explicit ordered instructions profile gets consistent copy-first
+# rows. Its evidence grid class retains the normal copy/figure presentation.
+_ORDERED_STREAM_CSS = """
+[data-dmh-root] .dmh-adjacent-ordered-stream.dmh-variant-image .dmh-evidence-grid {
+  grid-template-columns:minmax(0,1fr);
+  gap:clamp(24px,4vw,56px);
+}
+[data-dmh-root] .dmh-adjacent-ordered-stream.dmh-variant-image .dmh-evidence-grid > .dmh-evidence-image {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  align-items:center;
+  gap:clamp(20px,4vw,54px);
+  border-block-start:1px solid var(--dmh-border);
+  padding-block-start:clamp(16px,3vw,36px);
+}
+@media (min-width:741px) {
+  [data-dmh-root] .dmh-adjacent-ordered-stream.dmh-variant-image .dmh-evidence-grid > .dmh-evidence-image {
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr);
   }
 }
 """
@@ -1630,6 +1652,8 @@ def _evidence(item: dict[str, Any], variant: str, layout: str,
     detail = '<div class="dmh-evidence-copy">' + label + body + "</div>"
     if layout == "ruled_ledger":
         content = title + detail
+    elif layout == "ordered_stream":
+        content = '<div class="dmh-evidence-copy">' + title + label + body + "</div>" + media
     else:
         content = media + '<div class="dmh-evidence-copy">' + title + label + body + "</div>"
     return (
@@ -1691,7 +1715,7 @@ def _adjacent(brief: dict[str, Any], recipe: dict[str, Any],
         + ' dmh-variant-' + variant
         + _treatment_classes(recipe, "adjacent")
     )
-    if layout == "intro_gallery_rail":
+    if layout in {"intro_gallery_rail", "ordered_stream"}:
         group = '<div class="dmh-evidence-grid">' + "".join(
             _evidence(item, variant, layout, assets) for item in items
         ) + "</div>"
@@ -1765,6 +1789,8 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any], *,
         stylesheet += _SUBJECT_LABEL_CSS
     if recipe["hero"]["layout"] == "intro_panorama":
         stylesheet += _PANORAMA_CSS
+    if recipe["adjacent"]["layout"] == "ordered_stream":
+        stylesheet += _ORDERED_STREAM_CSS
     if (recipe["adjacent"]["layout"] == "evidence_grid"
             and recipe["adjacent"]["variant"] == "mixed"):
         stylesheet += _MIXED_GRID_CSS
@@ -1800,6 +1826,8 @@ def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     recipe = validate_recipe(recipe, brief)
     if recipe["hero"]["layout"] == "intro_gallery_rail":
         raise ContractError("intro gallery rail requires a standalone compiled page")
+    if recipe["adjacent"]["layout"] == "ordered_stream":
+        raise ContractError("ordered_stream requires a standalone compiled page")
     if (recipe["adjacent"]["layout"] == "evidence_grid"
             and recipe["adjacent"]["variant"] == "mixed"):
         raise ContractError("mixed evidence grid requires a standalone compiled page")

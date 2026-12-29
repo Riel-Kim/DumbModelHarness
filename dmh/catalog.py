@@ -7,7 +7,8 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .contract import ContractError, validate_brief, validate_recipe, gallery_rail_brief_eligible
+from .contract import (ContractError, validate_brief, validate_recipe, gallery_rail_brief_eligible,
+                       ORDERED_PURPOSE, ORDERED_HERO_KNOBS)
 from .palette_selection import validate_palette_selection
 
 
@@ -15,6 +16,8 @@ DEFAULT_CATALOG = Path(__file__).resolve().parent.parent / "catalog" / "formulas
 MIXED_CATALOG = DEFAULT_CATALOG.with_name("mixed-media-extension.json")
 GALLERY_CATALOG = DEFAULT_CATALOG.with_name("gallery-intro-rail-extension.json")
 GALLERY_PROFILE = "intro-gallery-rail"
+ORDERED_CATALOG = DEFAULT_CATALOG.with_name("ordered-stream-extension.json")
+ORDERED_PROFILE = "ordered-stream"
 _GALLERY_BASE_SHA256 = "2b52881bdd44344873bff05c11c1abdad85a2e659bb8a3baeff09cf30ed809d6"
 MAX_CATALOG_BYTES = 64 * 1024
 MAX_REQUIREMENT_TRIALS = 64
@@ -31,6 +34,7 @@ _VARIANTS = {
         "ruled_ledger": {"text", "facts"},
         "evidence_grid": {"text", "image", "facts", "mixed"},
         "intro_gallery_rail": {"image"},
+        "ordered_stream": {"image"},
         "split": {"text", "image", "facts"},
     },
 }
@@ -40,6 +44,7 @@ _PARAM_KEYS = {
     ("hero", "intro_panorama"): {"intro_mode", "wrap_width", "intro_gap_px"},
     ("hero", "intro_gallery_rail"): {"rail_ratio"},
     ("adjacent", "intro_gallery_rail"): set(),
+    ("adjacent", "ordered_stream"): set(),
     ("adjacent", "ruled_ledger"): {"label_weight", "row_pad_px"},
     ("adjacent", "evidence_grid"): {"columns", "gap_px", "feature_weight"},
     ("adjacent", "split"): {"lead_weight", "gap_w"},
@@ -119,6 +124,23 @@ def load_catalog(path: str | Path | None = None) -> dict:
     source = DEFAULT_CATALOG if path is None else Path(path)
     _, data = _read_document(source)
     gallery_extension = type(data) is dict and data.get("schema") == "dmh.catalog.intro_gallery_rail_extension.v1"
+    ordered_extension = type(data) is dict and data.get("schema") == "dmh.catalog.ordered_stream_extension.v1"
+    if ordered_extension:
+        extension = data
+        _keys(extension, {"schema", "base_sha256", "region"}, "ordered stream extension")
+        if source != ORDERED_CATALOG:
+            raise ContractError("ordered stream requires the installed profile")
+        base_raw, data = _read_document(DEFAULT_CATALOG)
+        if extension["base_sha256"] != _GALLERY_BASE_SHA256 or hashlib.sha256(base_raw).hexdigest() != _GALLERY_BASE_SHA256:
+            raise ContractError("ordered stream extension base digest differs")
+        _keys(data, {"schema", "version", "qualification", "regions", "treatments", "deferred"}, "base")
+        _keys(data["regions"], {"hero", "adjacent"}, "base regions")
+        record = extension["region"]
+        _keys(record, {"layout", "variants", "evidence_ids", "observed", "params"}, "ordered stream region")
+        if (record["layout"] != "ordered_stream" or record["variants"] != ["image"]
+                or record["params"] != {} or type(data["regions"]["adjacent"]) is not list):
+            raise ContractError("ordered stream fixed region differs")
+        data["regions"]["adjacent"].append(record)
     if gallery_extension:
         extension = data
         _keys(extension, {"schema", "base_sha256", "regions"}, "gallery rail extension")
@@ -173,6 +195,8 @@ def load_catalog(path: str | Path | None = None) -> dict:
             layout = record["layout"]
             if layout == "intro_gallery_rail" and not gallery_extension:
                 raise ContractError("catalog gallery rail needs the exact base-pinned opt-in extension")
+            if layout == "ordered_stream" and not ordered_extension:
+                raise ContractError("catalog ordered stream needs the exact installed opt-in extension")
             if (
                 not isinstance(layout, str) or layout in seen
                 or layout not in _VARIANTS[region]
@@ -328,6 +352,13 @@ def gallery_rail_requirements_eligible(brief: dict, requirements: dict | None,
     ]
 
 
+def ordered_stream_requirements_eligible(brief: dict, requirements: dict | None,
+                                         whole_hero_asset_id: str | None = None) -> bool:
+    """Use the same exact owner-role predicate as common evaluation."""
+    from .evaluation import ordered_stream_requirements_eligible as eligible
+    return eligible(brief, requirements, whole_hero_asset_id)
+
+
 def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
                       *, whole_hero_asset_id: str | None = None) -> str:
     """Check actual canonical compiled static markup, never rendered geometry."""
@@ -335,6 +366,9 @@ def prequalify_recipe(brief: dict, recipe: dict, requirements: dict,
     from .checks import static_check
     from .evaluation import semantic_check
 
+    if recipe["adjacent"]["layout"] == "ordered_stream" and not ordered_stream_requirements_eligible(
+            brief, requirements, whole_hero_asset_id):
+        return "common_rejected"
     if recipe["hero"]["layout"] == "intro_gallery_rail" and not gallery_rail_requirements_eligible(
             brief, requirements, whole_hero_asset_id):
         return "common_rejected"
@@ -375,7 +409,11 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
     req, requirement_header = requirement_context(brief, requirements, whole_hero_asset_id)
     if palette_selection is not None:
         palette_selection = validate_palette_selection(brief, palette_selection)
-    catalog = load_catalog(catalog_source(brief, req, catalog_path))
+    source = catalog_source(brief, req, catalog_path)
+    ordered = brief["constraints"].get("evidence_purpose") == ORDERED_PURPOSE
+    if ordered != (source == ORDERED_CATALOG):
+        raise ContractError("ordered instructions require explicit installed ordered-stream profile and vice versa")
+    catalog = load_catalog(source)
     mixed_ids = mixed_image_evidence_ids(brief, req)
     output = {
         "schema": "dmh.plan.v1",
@@ -398,6 +436,37 @@ def plan(brief: dict, catalog_path: str | Path | None = None, *,
             "rendered": "UNOBSERVED", "asset_files": "UNOBSERVED",
             "actual_framing": "UNOBSERVED", "human_quality": "UNOBSERVED",
         }
+    if ordered:
+        if (not any(r["layout"] == "ordered_stream" for r in catalog["regions"]["adjacent"])
+                or not ordered_stream_requirements_eligible(brief, req, whole_hero_asset_id)):
+            raise ContractError("ordered instructions require the installed profile and exact mandatory stage image requirements")
+        output["catalog_profile"] = ORDERED_PROFILE
+        theme = _pick_theme(brief, "text")
+        if palette_selection is not None:
+            theme["palette"] = dict(palette_selection["palettes"][palette_selection["default_id"]])
+        recipe = validate_recipe({
+            "schema": "dmh.recipe.v1", "brief_id": brief["id"],
+            "hero": {"layout": "axis_stack", "variant": "text", "media_id": None,
+                     "action_ids": [a["id"] for a in brief["actions"]], "knobs": dict(ORDERED_HERO_KNOBS)},
+            "adjacent": {"layout": "ordered_stream", "variant": "image",
+                         "evidence_ids": [e["id"] for e in brief["evidence"]], "knobs": {}},
+            "theme": theme, "treatments": [
+                {"id": "editorial_type", "target": "hero", "knobs": {}},
+                {"id": "subject_slot", "target": "adjacent", "knobs": {}},
+            ],
+        }, brief)
+        outcome = prequalify_recipe(brief, recipe, req)
+        output["prequalification"]["trials"] = 1
+        if outcome == "pass":
+            output["choices"].append({"id": "p1", "recipe": recipe,
+                "reason": "Explicit ordered instructions. Three consistent copy-first stages with the supplied whole-source images."})
+        else:
+            output["prequalification"]["rejected"] = {outcome: 1}
+            output["status"] = "unsupported"
+            output["reasons"].append({"tag": "ORDERED_STREAM_STATIC_REJECTED",
+                "detail": "The fixed ordered instruction composition did not pass both static gates."})
+        return output
+
     regions = {
         region: {x["layout"]: x for x in records}
         for region, records in catalog["regions"].items()
