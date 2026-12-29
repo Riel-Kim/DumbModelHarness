@@ -30,6 +30,8 @@ MAX_PIXELS = 64 * 1024 * 1024
 SLUG_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 HEX_PATTERN = re.compile(r"#[0-9a-fA-F]{6}\Z")
 RASTER_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+ORDERED_PURPOSE = "ordered_instructions"
+ORDERED_HERO_KNOBS = {"text_width": .60, "stage_height": .78, "content_align": "center"}
 LOCAL_ANCHORS = frozenset({"#dmh-hero", "#dmh-adjacent"})
 PALETTE_ROLES = (
     "canvas", "surface", "ink", "muted", "accent", "accent_ink", "border",
@@ -217,7 +219,7 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
             _error("brief.copy.hero_subject_label", "expected one meaningful plain-text label")
         copy["hero_subject_label"] = label
     con = _object(b["constraints"], "brief.constraints",
-                  {"allow_media", "tone", "preserve_marker_scope"}, {"allow_ornament", "font_pack"})
+                  {"allow_media", "tone", "preserve_marker_scope"}, {"allow_ornament", "font_pack", "evidence_purpose"})
     constraints = {
         "allow_media": _boolean(con["allow_media"], "brief.constraints.allow_media"),
         "tone": _text(con["tone"], "brief.constraints.tone", 200, allow_empty=True),
@@ -239,6 +241,9 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
             language = "an English" if manifest.locale == "en" else "a Korean"
             _error("brief.constraints.font_pack", f"the native font pack requires {language} brief")
         constraints["font_pack"] = selected
+    if "evidence_purpose" in con:
+        constraints["evidence_purpose"] = _enum(con["evidence_purpose"], {ORDERED_PURPOSE},
+                                                "brief.constraints.evidence_purpose")
     if not constraints["preserve_marker_scope"]:
         _error("brief.constraints.preserve_marker_scope", "must be true in the first slice")
 
@@ -301,6 +306,18 @@ def validate_brief(value: dict[str, Any]) -> dict[str, Any]:
             "asset_id": asset_id,
             "label": _text(item.get("label", ""), where + ".label", 100, allow_empty=True),
         })
+
+    if constraints.get("evidence_purpose") == ORDERED_PURPOSE:
+        selected = [e["asset_id"] for e in evidence]
+        if (not constraints["allow_media"] or constraints.get("allow_ornament", False)
+                or "font_pack" in constraints or "hero_subject_label" in copy
+                or not copy["lead"].strip() or not copy["adjacent_lead"].strip()
+                or len(actions) != 1 or actions[0]["href"] != "#dmh-adjacent"
+                or len(evidence) != 3 or len(assets) != 3 or set(selected) != asset_ids
+                or any(not e["label"].strip() for e in evidence)
+                or any(not a["alt"].strip() or 2 * a["width"] != 3 * a["height"] for a in assets)):
+            _error("brief.constraints.evidence_purpose",
+                   "ordered instructions require one text hero action, three labeled stages and their distinct 3:2 images only")
 
     if "hero_subject_label" in copy:
         # A label that exactly duplicates another entire locked display slot
@@ -373,6 +390,7 @@ _ADJACENT_KNOBS = {
         "gap_w": ("number", 0.025, 0.085, 0.04),
     },
     "intro_gallery_rail": {},
+    "ordered_stream": {},
 }
 
 
@@ -507,9 +525,15 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
     variants = {"text", "facts"} if adjacent_layout == "ruled_ledger" else {"text", "image", "facts"}
     if adjacent_layout == "evidence_grid":
         variants |= {"mixed"}
-    if adjacent_layout == "intro_gallery_rail":
+    if adjacent_layout in {"intro_gallery_rail", "ordered_stream"}:
         variants = {"image"}
     adjacent_variant = _enum(adj["variant"], variants, "recipe.adjacent.variant")
+    ordered = adjacent_layout == "ordered_stream"
+    if ordered != (b["constraints"].get("evidence_purpose") == ORDERED_PURPOSE):
+        _error("recipe.adjacent.layout", "ordered_stream requires explicit ordered instruction purpose and vice versa")
+    if ordered and (hero_layout != "axis_stack" or hero_variant != "text"
+                    or hero["knobs"] != ORDERED_HERO_KNOBS):
+        _error("recipe.hero", "ordered_stream requires the fixed text introduction")
     if (hero_layout == "intro_gallery_rail") != (adjacent_layout == "intro_gallery_rail"):
         _error("recipe.adjacent.layout", "intro gallery rail requires the matched two-region pair")
     if not roster:
@@ -576,6 +600,8 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
 
     if hero_layout == "intro_gallery_rail" and theme["density"] != "calm":
         _error("recipe.theme.density", "the first gallery rail profile has fixed calm density")
+    if ordered and (theme["density"], theme["font_pair"]) != ("calm", "system_editorial"):
+        _error("recipe.theme", "ordered_stream requires calm system editorial typography")
     treatments: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for i, raw in enumerate(_array(r["treatments"], "recipe.treatments", 8)):
@@ -612,6 +638,10 @@ def validate_recipe(value: dict[str, Any], brief: dict[str, Any]) -> dict[str, A
             {"id": "editorial_type", "target": "hero", "knobs": {}},
             {"id": "subject_slot", "target": "adjacent", "knobs": {}}]:
         _error("recipe.treatments", "gallery rail requires its exact ordered two treatments")
+    if ordered and treatments != [
+            {"id": "editorial_type", "target": "hero", "knobs": {}},
+            {"id": "subject_slot", "target": "adjacent", "knobs": {}}]:
+        _error("recipe.treatments", "ordered_stream requires its exact two treatments")
 
     return {
         "schema": schema, "brief_id": brief_id,

@@ -10,7 +10,7 @@ from pathlib import Path
 from . import catalog
 from .palette_selection import validate_palette_selection
 from .contract import (
-    ContractError, PALETTE_ROLES, _ADJACENT_KNOBS, _HERO_KNOBS,
+    ContractError, PALETTE_ROLES, _ADJACENT_KNOBS, _HERO_KNOBS, ORDERED_PURPOSE,
     validate_brief, validate_recipe,
 )
 
@@ -196,6 +196,9 @@ def _bound_identity(brief_digest, plan_digest, packet_digest, catalog_digest,
 def _domains(brief: dict, plan: dict, source_catalog: dict) -> dict:
     """Expose only meaningful override domains, once per active layout."""
     domains = {"hero": {}, "adjacent": {}}
+    if plan.get("catalog_profile") == catalog.ORDERED_PROFILE:
+        # The controller's single fixed card has no actor geometry controls.
+        return {"hero": {"axis_stack": {}}, "adjacent": {"ordered_stream": {}}}
     for region, specs in (("hero", _HERO_KNOBS), ("adjacent", _ADJACENT_KNOBS)):
         for record in source_catalog["regions"][region]:
             layout = record["layout"]
@@ -366,6 +369,11 @@ def _packet(brief, plan, source_catalog):
         packet["response"] += (" Only for IDs listed in treatment_domains.semantic_ornament.choice_ids, "
                                "optional overrides.treatments.semantic_ornament is an object "
                                "using its listed knobs. Never add or remove treatments.")
+    if plan.get("catalog_profile") == catalog.ORDERED_PROFILE:
+        packet["theme_domains"] = {}
+        if cards:
+            packet["response"] = ('JSON {"choice_id":' + canonical_bytes(cards[0]["id"]).decode("utf-8")
+                                  + '}. The single ordered composition and palette are locked; no overrides.')
     return packet
 
 
@@ -391,8 +399,9 @@ def expand_packet_plan(packet: dict) -> dict:
                 or selection_header["schema"] != "dmh.palette_selection.v1"
                 or selection_header["brief_id"] != plan["brief_id"]
                 or selection_header["default_id"] not in ids
-                or type(domains) is not dict or domains.get("palette_id") != ids
-                or "palette" in domains
+                or type(domains) is not dict
+                or (domains != {} if plan.get("catalog_profile") == catalog.ORDERED_PROFILE
+                    else domains.get("palette_id") != ids or "palette" in domains)
             ):
                 raise ContractError("choice: malformed approved palette table")
             palette_selection = {**selection_header, "palettes": palettes}
@@ -454,6 +463,7 @@ def freeze_plan(
     raw_catalog = _parse(before, catalog.MAX_CATALOG_BYTES)
     current = (catalog.load_catalog(path) if raw_catalog.get("schema") in {
         "dmh.catalog.mixed_extension.v1", "dmh.catalog.intro_gallery_rail_extension.v1",
+        "dmh.catalog.ordered_stream_extension.v1",
     } else raw_catalog)
     if _read_catalog_bytes(path) != before or current != source:
         raise ContractError("choice: catalog changed during freeze")
@@ -501,15 +511,29 @@ def _checked_frame(brief, frozen: FrozenPlan, *, requirements=None, whole_hero_a
     expected_mask = catalog.mixed_image_evidence_ids(normalized, req)
     gallery_eligible = catalog.gallery_rail_requirements_eligible(normalized, req, whole_hero_asset_id)
     profile = source_plan.get("catalog_profile")
-    if "catalog_profile" in source_plan and (profile != catalog.GALLERY_PROFILE or req is None):
+    ordered = normalized["constraints"].get("evidence_purpose") == ORDERED_PURPOSE
+    if "catalog_profile" in source_plan and (profile not in (catalog.GALLERY_PROFILE, catalog.ORDERED_PROFILE) or req is None):
         raise ContractError("choice: unsupported or unbound frozen catalog profile")
+    if ordered != (profile == catalog.ORDERED_PROFILE):
+        raise ContractError("choice: frozen ordered instruction purpose/profile differ")
+    if ordered:
+        if (not catalog.ordered_stream_requirements_eligible(normalized, req, whole_hero_asset_id)
+                or frozen.catalog_sha256 != _sha(_read_catalog_bytes(catalog.ORDERED_CATALOG))
+                or packet.get("knob_domains") != {"hero": {"axis_stack": {}}, "adjacent": {"ordered_stream": {}}}
+                or packet.get("theme_domains") != {}):
+            raise ContractError("choice: ordered stream requires its exact installed profile and fixed mandatory roles")
+        catalog.load_catalog(catalog.ORDERED_CATALOG)
     try:
         if profile is None and any(r["tag"] in {"GALLERY_RAIL_INCOMPATIBLE", "GALLERY_RAIL_STATIC_REJECTED"}
                                    for r in source_plan["reasons"]):
             raise ContractError("choice: gallery profile frame must be regenerated")
+        if ordered and len(source_plan["choices"]) != 1:
+            raise ContractError("choice: ordered stream requires its one fixed offered card")
         for card in source_plan["choices"]:
             adjacent = card["recipe"]["adjacent"]
             hero = card["recipe"]["hero"]
+            if (adjacent["layout"] == "ordered_stream") != ordered:
+                raise ContractError("choice: frozen ordered stream composition differs from explicit intent")
             rail = hero["layout"] == "intro_gallery_rail"
             if rail != (adjacent["layout"] == "intro_gallery_rail") or rail and (
                     not gallery_eligible or profile != catalog.GALLERY_PROFILE):
@@ -600,6 +624,8 @@ def resolve_choice(brief: dict, frozen_plan: FrozenPlan, submission: bytes | str
     if ornament_offered:
         allowed.add("treatments")
     overrides = _fields(action.get("overrides", {}), set(), allowed)
+    if base["adjacent"]["layout"] == "ordered_stream" and overrides:
+        raise ContractError("choice: ordered stream composition and approved palette are locked")
     for region in ("hero", "adjacent"):
         data = _fields(overrides.get(region, {}), set(), {"knobs"})
         knobs = data.get("knobs", {})

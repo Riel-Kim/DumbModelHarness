@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import Counter
 import re
 
-from .contract import ContractError, validate_brief
+from .contract import ContractError, ORDERED_PURPOSE, validate_brief
 from .checks import (
     _BLOCK, _GROUPS, _MAX_HTML, _Page, _ParseLimit, _heading_level, _images,
     _inside, _match_units, _normal, _orders, _sibling_group, _walk,
@@ -114,6 +114,20 @@ def _media_role(value, known, where, with_id=False):
     return r
 
 
+def ordered_stream_requirements_eligible(brief: dict, requirements: dict | None,
+                                         whole_hero_asset_id: str | None = None) -> bool:
+    """Exact common mandatory roles of a validated explicit ordered brief."""
+    if (brief["constraints"].get("evidence_purpose") != ORDERED_PURPOSE
+            or requirements is None or whole_hero_asset_id is not None
+            or requirements["copy"]["hero_fact_excerpt_ids"] or requirements["copy"]["optional_ui_labels"]
+            or requirements["media"]["hero"] != {"required": [], "optional": [], "max": 0}):
+        return False
+    return requirements["media"]["evidence"] == [
+        {"id": e["id"], "required": [e["asset_id"]], "optional": [], "max": 1}
+        for e in brief["evidence"]
+    ]
+
+
 def _requirements(brief, requirements):
     req = _object(requirements, {"schema", "brief_id", "scope", "fixed_copy",
                                  "copy", "media"}, "requirements")
@@ -157,6 +171,11 @@ def _requirements(brief, requirements):
         _media_role(role, own, "media.evidence", with_id=True)
         if role["id"] != item["id"]:
             raise ContractError("requirements.media: evidence role order mismatch")
+    # The declared instructional purpose is an owner obligation shared by
+    # both workflows, not a reason to enforce any renderer or CSS selector.
+    if (brief["constraints"].get("evidence_purpose") == ORDERED_PURPOSE
+            and not ordered_stream_requirements_eligible(brief, req)):
+        raise ContractError("requirements: ordered instructions require exact mandatory stage image roles")
     return req
 
 

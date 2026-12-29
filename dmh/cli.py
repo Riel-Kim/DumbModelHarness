@@ -412,6 +412,13 @@ def _publish(stage: Path, out: Path, files: dict[str, bytes], receipt: bytes, ve
         raise
 
 
+def _ordered_asset_identities(recipe, identities):
+    # Distinct files, not a claim about perceptual uniqueness or ownership.
+    if (recipe["adjacent"]["layout"] == "ordered_stream"
+            and (len(identities) != 3 or len({a["sha256"] for a in identities}) != 3)):
+        raise ContractError("ordered instructions require three distinct stage image file identities")
+
+
 def _build(args):
     out = _output_target(args.out)
     brief, recipe, originals, verify_inputs = _load_inputs(args.brief, args.recipe)
@@ -425,6 +432,7 @@ def _build(args):
     used = _used_images(brief, html)
     root = _pack_root(args.assets if args.assets is not None else originals[0].parent)
     files, identities = _read_assets(root, used)
+    _ordered_asset_identities(recipe, identities)
     files.update(font_files)
     files["index.html"] = page
 
@@ -515,6 +523,7 @@ def _check(args):
     used = _used_images(brief, html)
     root = _pack_root(path.parent)
     asset_bytes, assets = _read_assets(root, used)
+    _ordered_asset_identities(recipe, assets)
     font_root = _output_font_root(brief, root)
     font_capture = _font_payload(brief, font_root)
     fonts = font_capture[1]
@@ -533,7 +542,9 @@ def _check(args):
 
     verify()
     runtime = _unobserved("browser disabled by --browser none")
-    if args.browser == "auto" and fonts is not None:
+    if args.browser == "auto" and recipe["adjacent"]["layout"] == "ordered_stream":
+        runtime = _unobserved("ordered stream native browser qualification is held")
+    elif args.browser == "auto" and fonts is not None:
         # Do not launch the old raster-only adapter for a new font profile.
         # A later separately qualified adapter must observe natural loaded
         # aliases and role weights before browser admission can be enabled.
@@ -566,39 +577,47 @@ def _check(args):
     return outcome, (0 if state == "PASS" else 1 if state == "FAIL" else 3)
 
 
-def _gallery_catalog_capture(args, requirement_path):
-    """Capture the exact installed extension/base only for explicit controller opt-in."""
-    if getattr(args, "catalog_profile", None) is None:
+def _catalog_profile_capture(args, requirement_path):
+    """Capture one exact installed extension/base for explicit controller opt-in."""
+    profile = getattr(args, "catalog_profile", None)
+    if profile is None:
         return None
-    if args.catalog_profile != formula_catalog.GALLERY_PROFILE or requirement_path is None:
-        raise ContractError("gallery catalog profile requires explicit --requirements")
-    source = formula_catalog.GALLERY_CATALOG
+    if profile == formula_catalog.GALLERY_PROFILE:
+        source, schema, label = (formula_catalog.GALLERY_CATALOG,
+                                 "dmh.catalog.intro_gallery_rail_extension.v1", "gallery")
+    elif profile == formula_catalog.ORDERED_PROFILE:
+        source, schema, label = (formula_catalog.ORDERED_CATALOG,
+                                 "dmh.catalog.ordered_stream_extension.v1", "ordered stream")
+    else:
+        raise ContractError("unsupported installed catalog profile")
+    if requirement_path is None:
+        raise ContractError(label + " catalog profile requires explicit --requirements")
     (raw, base), verify = _read_inputs(((source, formula_catalog.MAX_CATALOG_BYTES),
                                        (formula_catalog.DEFAULT_CATALOG, formula_catalog.MAX_CATALOG_BYTES)))
     extension = _strict_json(raw)
     if (type(extension) is not dict
-            or extension.get("schema") != "dmh.catalog.intro_gallery_rail_extension.v1"
+            or extension.get("schema") != schema
             or extension.get("base_sha256") != _sha(base)
             or extension["base_sha256"] != formula_catalog._GALLERY_BASE_SHA256):
-        raise ContractError("gallery catalog: installed extension/base identity differs")
-    formula_catalog.load_catalog(source)  # fixed schema, pair and pinned base
+        raise ContractError(label + " catalog: installed extension/base identity differs")
+    formula_catalog.load_catalog(source)  # fixed schema and pinned base
     verify()
-    return source, _sha(raw), verify
+    return source, _sha(raw), verify, profile
 
 
-def _gallery_frame_context(frame, captured):
+def _catalog_frame_context(frame, captured):
     profile = frame.source_plan.get("catalog_profile")
-    expected = formula_catalog.GALLERY_PROFILE if captured is not None else None
+    expected = captured[3] if captured is not None else None
     if profile != expected:
-        raise ContractError("gallery catalog: repeat the exact frozen --catalog-profile")
+        raise ContractError("repeat the exact frozen --catalog-profile")
     if captured is not None and frame.catalog_sha256 != captured[1]:
-        raise ContractError("gallery catalog: frozen extension identity differs")
+        raise ContractError("frozen catalog extension identity differs")
 
 
 def _plan(args):
     requirement_path, whole_id = _requirement_paths(args)
-    gallery = _gallery_catalog_capture(args, requirement_path)
-    catalog_path = (gallery[0] if gallery is not None else
+    profile_capture = _catalog_profile_capture(args, requirement_path)
+    catalog_path = (profile_capture[0] if profile_capture is not None else
                     None if args.catalog is None else _local_path(args.catalog))
     if requirement_path is None:
         path = _local_path(args.brief)
@@ -619,10 +638,12 @@ def _plan(args):
     _recheck_font_payload(brief, args.font_pack_root, font_capture)
     if requirement_path is not None:
         verify()
-    if gallery is not None:
-        if result.get("catalog_profile") != formula_catalog.GALLERY_PROFILE:
-            raise ContractError("gallery catalog: planned profile differs")
-        gallery[2]()
+    if profile_capture is not None:
+        if result.get("catalog_profile") != profile_capture[3]:
+            raise ContractError("planned catalog profile differs")
+        profile_capture[2]()
+    elif result.get("catalog_profile") == formula_catalog.ORDERED_PROFILE:
+        raise ContractError("ordered instructions require explicit installed --catalog-profile")
     return result, 0 if requirement_path is None or result["choices"] else 3
 
 
@@ -806,7 +827,7 @@ def _palette_approval(brief, raw):
 
 def _freeze(args):
     requirement_path, whole_id = _requirement_paths(args)
-    gallery = _gallery_catalog_capture(args, requirement_path)
+    profile_capture = _catalog_profile_capture(args, requirement_path)
     specs = [(args.brief, MAX_JSON)]
     if args.palette_selection is not None:
         specs.append((args.palette_selection, MAX_JSON))
@@ -816,22 +837,22 @@ def _freeze(args):
     brief = validate_brief(_strict_json(raw[0]))
     font_capture = _font_payload(brief, args.font_pack_root)
     options = {"eligible_choice_ids": args.eligible}
-    if gallery is not None:
-        options["catalog_path"] = gallery[0]
+    if profile_capture is not None:
+        options["catalog_path"] = profile_capture[0]
     if args.palette_selection is not None:
         options["palette_selection"] = _palette_approval(brief, raw[1])
     if requirement_path is not None:
         options.update(requirements=_requirement_data(raw[-1]), whole_hero_asset_id=whole_id)
     frame = freeze_plan(brief, **options)
-    _gallery_frame_context(frame, gallery)
+    _catalog_frame_context(frame, profile_capture)
     if requirement_path is not None and not frame.eligible_choice_ids:
         raise ContractError("requirements: no eligible static-prequalified choices; no frame created")
 
     def verify_all():
         verify()
         _recheck_font_payload(brief, args.font_pack_root, font_capture)
-        if gallery is not None:
-            gallery[2]()
+        if profile_capture is not None:
+            profile_capture[2]()
     encoded = _encode_frame(frame)
     if len(encoded) > _FRAME_LIMIT:
         raise ContractError("controller frame exceeds transport limit")
@@ -842,7 +863,7 @@ def _freeze(args):
 
 def _resolve(args):
     requirement_path, whole_id = _requirement_paths(args)
-    gallery = _gallery_catalog_capture(args, requirement_path)
+    profile_capture = _catalog_profile_capture(args, requirement_path)
     specs = [(args.brief, MAX_JSON), (args.frame, _FRAME_LIMIT),
              (args.raw_response, MAX_SUBMISSION_BYTES)]
     if requirement_path is not None:
@@ -850,7 +871,7 @@ def _resolve(args):
     raw, verify = _read_inputs(specs)
     b, f, r = raw[:3]
     frame = _decode_frame(f)
-    _gallery_frame_context(frame, gallery)
+    _catalog_frame_context(frame, profile_capture)
     options = ({"requirements": _requirement_data(raw[-1]), "whole_hero_asset_id": whole_id}
                if requirement_path is not None else {})
     try:
@@ -859,8 +880,8 @@ def _resolve(args):
         raise ContractError("malformed controller frame structure") from exc
     def verify_all():
         verify()
-        if gallery is not None:
-            gallery[2]()
+        if profile_capture is not None:
+            profile_capture[2]()
 
     candidate = _json_bytes(recipe)
     _publish_file(args.recipe_out, candidate, verify_all)
@@ -986,8 +1007,8 @@ def _add_requirements_options(parser):
 
 
 def _add_catalog_profile_option(parser):
-    parser.add_argument("--catalog-profile", choices=(formula_catalog.GALLERY_PROFILE,),
-                        help="explicit installed gallery profile; requires/repeat --requirements")
+    parser.add_argument("--catalog-profile", choices=(formula_catalog.GALLERY_PROFILE, formula_catalog.ORDERED_PROFILE),
+                        help="explicit installed profile; requires/repeat --requirements")
 
 
 def main(argv=None) -> int:

@@ -644,6 +644,9 @@ def browser_check(page: str | Path, *, backend: str = "none",
         p, b, r, allowed, page_hash = _prepare(page, brief, recipe)
         result["page_sha256"] = page_hash
         result["expected_image_ids"] = _expected_images(b, r)
+        if r.get("adjacent", {}).get("layout") == "ordered_stream":
+            result["unknowns"].append(_issue("ordered_stream_native_held", "Native ordered stream qualification is held"))
+            return result
     except (ValueError, OSError, TypeError, KeyError) as exc:
         result["status"] = "FAIL"
         result["errors"].append(_issue("canonical_artifact_refused", str(exc)))
