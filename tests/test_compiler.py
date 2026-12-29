@@ -111,8 +111,25 @@ def _without_standalone_canvas_style(html, brief, recipe):
     return html.replace(expected, legacy, 1)
 
 
+# Exact marker-only insertion: reverse only this block for historical byte
+# pins and comparisons with the intentionally unchanged standalone output.
+_MARKER_DEFAULTS_INSERTION = """
+[data-dmh-root] h1, [data-dmh-root] h2 { color:var(--dmh-ink); }
+[data-dmh-root] .dmh-hero-media img,
+[data-dmh-root] .dmh-evidence-media img,
+[data-dmh-root] article.dmh-evidence { margin-block-end:0; }
+"""
+
+
+def _without_marker_defaults(fragment):
+    tail = _MARKER_DEFAULTS_INSERTION + "\n</style>\n"
+    if fragment.count(tail) != 1:
+        raise AssertionError("expected exactly one scoped marker-only defaults block")
+    return fragment.replace(tail, "\n</style>\n", 1)
+
+
 class CompilerTests(unittest.TestCase):
-    def test_standalone_canvas_matches_surface_without_changing_fragment(self):
+    def test_standalone_canvas_matches_surface_apart_from_marker_defaults(self):
         for dark in (False, True):
             with self.subTest(dark=dark):
                 brief = _brief()
@@ -130,12 +147,40 @@ class CompilerTests(unittest.TestCase):
                     '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
                     '<meta name="viewport" content="width=device-width, initial-scale=1">'
                     '<title>Independent design fixture</title></head><body style="margin:0">\n'
-                    + fragment + "\n</body></html>\n"
+                    + _without_marker_defaults(fragment) + "\n</body></html>\n"
                 )
                 self.assertEqual(_without_standalone_canvas_style(page, brief, recipe), legacy)
                 self.assertEqual((brief, recipe), before)
                 self.assertNotIn("<html", fragment)
                 self.assertNotIn("<body", fragment)
+                self.assertNotIn(_MARKER_DEFAULTS_INSERTION, page)
+
+    def test_marker_fragment_declares_only_scoped_owned_defaults(self):
+        from dmh.checks import static_check
+        from dmh.project import END_MARKER, START_MARKER, stage_project
+
+        brief = _brief(media=True)
+        for hero in ("split", "intro_panorama"):
+            with self.subTest(hero=hero):
+                brief["assets"][0]["width"] = 1680
+                recipe = _recipe(brief, hero_layout=hero, hero_variant="image",
+                                 adjacent_layout="split", adjacent_variant="image")
+                page, fragment = compile_page(brief, recipe), compile_fragment(brief, recipe)
+                standalone_region = page.split('<body style="margin:0">\n', 1)[1]
+                self.assertEqual(standalone_region, _without_marker_defaults(fragment) + "\n</body></html>\n")
+                self.assertNotIn(_MARKER_DEFAULTS_INSERTION, page)
+                self.assertEqual(fragment.count(_MARKER_DEFAULTS_INSERTION), 1)
+                self.assertNotIn("!important", _MARKER_DEFAULTS_INSERTION)
+                prefix = b"<!doctype html><html><head><style>h1,h2{color:#302b24}article{margin:0 0 20px}img{margin-block-end:12px}</style></head><body>" + START_MARKER
+                suffix = END_MARKER + b"<footer><article>Outside host.</article></footer></body></html>"
+                source = prefix + b"<p>Old region</p>" + suffix
+                staged = stage_project(source, expected_source_sha256=hashlib.sha256(source).hexdigest(),
+                                       brief=brief, recipe=recipe)
+                self.assertEqual(staged.candidate, prefix + fragment.encode("utf-8") + suffix)
+                self.assertEqual(staged.receipt.fragment_static_status, "pass")
+                self.assertEqual(staged.receipt.integrated_semantics, "UNOBSERVED")
+                self.assertEqual(staged.receipt.rendered, "UNOBSERVED")
+                self.assertEqual(static_check(brief, recipe, page)["static_status"], "pass")
 
     def test_standalone_canvas_applies_to_existing_mixed_and_font_gallery_profiles(self):
         from test_mixed_checks import inputs
@@ -947,7 +992,7 @@ class FontCompilerTests(unittest.TestCase):
                 page, fragment = compile_page(brief, recipe), compile_fragment(brief, recipe)
                 legacy = _without_standalone_canvas_style(page, brief, recipe)
                 self.assertEqual(hashlib.sha256(legacy.encode()).hexdigest(), page_digest)
-                self.assertEqual(hashlib.sha256(fragment.encode()).hexdigest(), fragment_digest)
+                self.assertEqual(hashlib.sha256(_without_marker_defaults(fragment).encode()).hexdigest(), fragment_digest)
                 self.assertNotIn("data-dmh-font-pack", page)
                 self.assertNotIn("DMH Fraunces", page)
                 self.assertNotIn("@font-face", page)

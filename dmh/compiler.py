@@ -1726,7 +1726,19 @@ def _adjacent(brief: dict[str, Any], recipe: dict[str, Any],
     )
 
 
-def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
+# The ordinary static host may have element defaults that override inherited
+# ink or add block-end margins. Restore just these owned, canonical values on
+# the marker fragment; the standalone stylesheet remains byte-identical.
+_MARKER_DEFAULTS_CSS = """
+[data-dmh-root] h1, [data-dmh-root] h2 { color:var(--dmh-ink); }
+[data-dmh-root] .dmh-hero-media img,
+[data-dmh-root] .dmh-evidence-media img,
+[data-dmh-root] article.dmh-evidence { margin-block-end:0; }
+"""
+
+
+def _fragment(brief: dict[str, Any], recipe: dict[str, Any], *,
+              marker_scope: bool = False) -> str:
     variables = _variables(brief, recipe)
     theme = recipe["theme"]
     class_name = f'dmh-density-{theme["density"]} dmh-font-{theme["font_pair"].replace("_", "-")}'
@@ -1766,6 +1778,8 @@ def _fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
         stylesheet += (_INTRO_GALLERY_RAIL_CSS if band == 90 else
                        _INTRO_GALLERY_RAIL_CSS.replace(
                            "aspect-ratio:.9;", "aspect-ratio:" + _number(band / 100) + ";", 1))
+    if marker_scope:
+        stylesheet += _MARKER_DEFAULTS_CSS
     return "<style>\n" + stylesheet + "\n</style>\n" + root
 
 
@@ -1780,7 +1794,7 @@ def compile_fragment(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
         raise ContractError("mixed evidence grid requires a standalone compiled page")
     if brief["constraints"].get("font_pack") is not None:
         raise ContractError("embedded font pack requires a standalone compiled page")
-    return _fragment(brief, recipe)
+    return _fragment(brief, recipe, marker_scope=True)
 
 
 def compile_page(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
