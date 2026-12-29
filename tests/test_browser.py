@@ -195,6 +195,68 @@ class BrowserSimulatedReceiptClassificationTests(unittest.TestCase):
         self.assertIn("runtime_solid_contrast", [d["code"] for d in errors])
         self.assertIn("runtime_solid_contrast_unobserved", [d["code"] for d in unknowns])
 
+    def test_root_and_primary_heading_counts_require_typed_measurements(self):
+        for change in ({"root_present": "false"}, {"root_present": None},
+                       {"root_count": True}, {"root_count": -1}, {"root_count": None},
+                       {"h1_count": True}, {"adjacent_heading_count": True},
+                       {"adjacent_heading_count": "1"}):
+            with self.subTest(change=change):
+                self.view = _sim_profile()
+                self.view["initial"].update(change)
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("primary_heading_count_unobserved"
+                              if "h1_count" in change or "adjacent_heading_count" in change
+                              else "root_count_unobserved", [u["code"] for u in unknowns])
+        self.view = _sim_profile()
+        self.view["initial"] = {"root_present": False}
+        errors, _, unknowns = self._assess()
+        self.assertIn("root_count", [e["code"] for e in errors])
+        self.assertEqual(unknowns, [])
+        self.view["initial"] = {"root_present": None, "root_count": 2}
+        errors, _, unknowns = self._assess()
+        self.assertIn("root_count", [e["code"] for e in errors])
+        self.assertIn("root_count_unobserved", [u["code"] for u in unknowns])
+        self.view = _sim_profile()
+        self.view["initial"].update(h1_count=None, adjacent_heading_count=0)
+        errors, _, unknowns = self._assess()
+        self.assertIn("primary_heading_count", [e["code"] for e in errors])
+        self.assertIn("primary_heading_count_unobserved", [u["code"] for u in unknowns])
+
+    def test_subject_label_scope_requires_a_boolean_observation(self):
+        self.brief["copy"]["hero_subject_label"] = "Label"
+        self.recipe["hero"]["knobs"] = {"subject_label": "show"}
+        box = {"x": 20, "y": 8, "w": 100, "h": 18}
+        role = _sim_role("subject-label:")
+        role.update(role="subject-label", text="Label", tag="p", in_hero_claim=True,
+                    shapes=[box], line_boxes=[box])
+        for state in ("initial", "adjacent"):
+            self.view[state]["roles"].insert(0, deepcopy(role))
+        self.assertEqual((self._assess()[0], self._assess()[2]), ([], []))
+        measured = self.view["initial"]["roles"][0]
+        for value in ("false", 1, None):
+            measured["in_hero_claim"] = value
+            errors, _, unknowns = self._assess()
+            self.assertEqual(errors, [])
+            self.assertIn("subject_label_binding_unobserved", [u["code"] for u in unknowns])
+        del measured["in_hero_claim"]
+        self.assertIn("subject_label_binding_unobserved", [u["code"] for u in self._assess()[2]])
+        for key, value in (("text", True), ("text", 42), ("tag", []), ("tag", 1)):
+            with self.subTest(key=key, value=value):
+                measured.update(text="Label", tag="p", in_hero_claim=True)
+                measured[key] = value
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("subject_label_binding_unobserved", [u["code"] for u in unknowns])
+        for change in ({"in_hero_claim": False, "tag": None},
+                       {"text": "Wrong", "tag": 1}, {"text": None, "tag": "a"}):
+            with self.subTest(change=change):
+                measured.update(text="Label", tag="p", in_hero_claim=True)
+                measured.update(change)
+                errors, _, unknowns = self._assess()
+                self.assertIn("subject_label_binding_mismatch", [e["code"] for e in errors])
+                self.assertIn("subject_label_binding_unobserved", [u["code"] for u in unknowns])
+
     def test_invalid_document_widths_are_unknown_not_no_overflow(self):
         for change in ({"client_width": 0, "scroll_width": 0},
                        {"client_width": 9999, "scroll_width": 9999},
@@ -479,9 +541,44 @@ class BrowserSimulatedReceiptClassificationTests(unittest.TestCase):
         errors, _, unknowns = self._assess()
         self.assertEqual(errors, [])
         self.assertEqual(unknowns, [])
+        # Same authorized asset IDs, but wrong semantic owner (including
+        # a duplicate hero key) must never satisfy the ordinary image role.
+        evidence_media = self.view["initial"]["roles"][-1]
+        for key in ("image:unowned", "image:item"):
+            evidence_media["key"] = key
+            errors, _, unknowns = self._assess()
+            self.assertEqual(unknowns, [])
+            self.assertIn("rendered_image_role_mismatch", [d["code"] for d in errors])
+            self.assertNotIn("rendered_image_roster_mismatch", [d["code"] for d in errors])
+        evidence_media["key"] = "image:first"
         self.view["adjacent"]["roles"].pop()
         errors, _, _ = self._assess()
         self.assertIn("rendered_image_roster_mismatch", [d["code"] for d in errors])
+
+    def test_image_load_and_natural_dimensions_require_typed_measurements(self):
+        self.brief["assets"] = [{"id": "item", "width": 320, "height": 240}]
+        self.recipe["hero"].update(variant="image", media_id="item")
+        for state in ("initial", "adjacent"):
+            self.view[state]["roles"].insert(2, _sim_role("image:item", "item"))
+        self.assertEqual((self._assess()[0], self._assess()[2]), ([], []))
+        role = self.view["initial"]["roles"][2]
+        original = deepcopy(role)
+        for field, value in (("loaded", "false"), ("loaded", 1), ("loaded", None),
+                             ("natural_width", True), ("natural_width", 320.0),
+                             ("natural_height", -1), ("natural_height", None)):
+            with self.subTest(field=field, value=value):
+                role.update(original)
+                role[field] = value
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("actual_image_measurement_unobserved", [u["code"] for u in unknowns])
+        role.update(original)
+        del role["loaded"]
+        self.assertIn("actual_image_measurement_unobserved", [u["code"] for u in self._assess()[2]])
+        role.update(loaded=False, natural_width=None)
+        errors, _, unknowns = self._assess()
+        self.assertIn("actual_image_load_or_dimensions", [e["code"] for e in errors])
+        self.assertIn("actual_image_measurement_unobserved", [u["code"] for u in unknowns])
 
     def test_observed_image_declared_dimension_mismatch_fails(self):
         self.brief["assets"] = [{"id": "item", "width": 320, "height": 240}]
