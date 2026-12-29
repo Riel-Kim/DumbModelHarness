@@ -195,6 +195,162 @@ class BrowserSimulatedReceiptClassificationTests(unittest.TestCase):
         self.assertIn("runtime_solid_contrast", [d["code"] for d in errors])
         self.assertIn("runtime_solid_contrast_unobserved", [d["code"] for d in unknowns])
 
+    def test_invalid_document_widths_are_unknown_not_no_overflow(self):
+        for change in ({"client_width": 0, "scroll_width": 0},
+                       {"client_width": 9999, "scroll_width": 9999},
+                       {"scroll_width": 300}, {"client_width": True},
+                       {"scroll_width": 375.5}, {"scroll_width": None},
+                       {"scroll_width": 10**400},
+                       {"client_width": 10**400, "scroll_width": 10**400 + 2}):
+            with self.subTest(change=change):
+                self.view = _sim_profile()
+                self.view["initial"].update(change)
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("document_width_unobserved", [u["code"] for u in unknowns])
+        del self.view["initial"]["scroll_width"]
+        self.assertIn("document_width_unobserved", [u["code"] for u in self._assess()[2]])
+
+    def test_viewport_and_motion_observations_must_be_typed(self):
+        for key, value in (("inner_width", 390.0), ("inner_height", None),
+                           ("reduced_motion", 1)):
+            self.view = _sim_profile()
+            self.view["initial"][key] = value
+            errors, _, unknowns = self._assess()
+            self.assertEqual(errors, [])
+            self.assertIn("motion_preference_unconfirmed" if key == "reduced_motion"
+                          else "viewport_mismatch", [u["code"] for u in unknowns])
+
+    def test_malformed_role_rectangles_are_unknown(self):
+        variants = (None, {}, [{}], [{"x": "20", "y": 40, "w": 200, "h": 28}],
+                    [{"x": 20, "y": 40, "w": -1, "h": 28}],
+                    [{"x": 20, "y": True, "w": 200, "h": 28}],
+                    [{"x": float("nan"), "y": 40, "w": 200, "h": 28}],
+                    [{"x": 20, "y": 40, "w": 200, "h": float("inf")}])
+        for key in ("shapes", "line_boxes"):
+            for value in variants:
+                with self.subTest(key=key, value=value):
+                    self.view = _sim_profile()
+                    self.view["initial"]["roles"][0][key] = value
+                    errors, _, unknowns = self._assess()
+                    self.assertEqual(errors, [])
+                    self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+            del self.view["initial"]["roles"][0][key]
+            self.assertIn("role_geometry_unobserved", [u["code"] for u in self._assess()[2]])
+
+    def test_mixed_positive_and_zero_area_is_incomplete_not_a_healthy_role(self):
+        for key in ("shapes", "line_boxes"):
+            self.view = _sim_profile()
+            positive = {"x": 20, "y": 40, "w": 200, "h": 28}
+            phantom = {"x": 400, "y": 1500, "w": 0, "h": 28}
+            self.view["initial"]["roles"][0][key] = [positive, phantom]
+            errors, _, unknowns = self._assess()
+            self.assertEqual(errors, [])
+            self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+            # A real positive-area outside box remains a measured negative.
+            positive["x"] = 400
+            errors, _, unknowns = self._assess()
+            self.assertIn("role_clipping_or_overflow", [e["code"] for e in errors])
+            self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+
+    def test_zero_area_phantom_does_not_control_subject_label_order(self):
+        self.brief["copy"]["hero_subject_label"] = "Label"
+        self.recipe["hero"]["knobs"] = {"subject_label": "show"}
+        actual = {"x": 20, "y": 8, "w": 100, "h": 18}
+        label = _sim_role("subject-label:")
+        label.update(role="subject-label", text="Label", tag="p", in_hero_claim=True,
+                     shapes=[actual], line_boxes=[actual])
+        for state in ("initial", "adjacent"):
+            self.view[state]["roles"].insert(0, deepcopy(label))
+        row = self.view["initial"]["roles"][0]
+        row["line_boxes"].append({"x": 20, "y": 1000, "w": 0, "h": 0})
+        errors, _, unknowns = self._assess()
+        self.assertEqual(errors, [])
+        self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+        row["line_boxes"][0]["y"] = 80
+        errors, _, unknowns = self._assess()
+        self.assertIn("subject_label_order", [e["code"] for e in errors])
+        self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+
+    def test_empty_or_zero_area_measured_role_remains_not_visible(self):
+        for key in ("shapes", "line_boxes"):
+            for value in ([], [{"x": 20, "y": 40, "w": 0, "h": 28}]):
+                self.view = _sim_profile()
+                self.view["initial"]["roles"][0][key] = value
+                errors, _, unknowns = self._assess()
+                self.assertIn("required_role_not_visible", [e["code"] for e in errors])
+                self.assertEqual(unknowns, [])
+
+    def test_role_geometry_flags_are_typed_and_preserve_real_negative(self):
+        for key, value in (("visible", "false"), ("clipped", None),
+                           ("horizontal_outside", None), ("clipped", 0)):
+            self.view = _sim_profile()
+            self.view["initial"]["roles"][0][key] = value
+            errors, _, unknowns = self._assess()
+            self.assertEqual(errors, [])
+            self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+        self.view["initial"]["roles"][0]["visible"] = False
+        errors, _, unknowns = self._assess()
+        self.assertIn("required_role_not_visible", [e["code"] for e in errors])
+        self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+        self.view["initial"]["roles"][0]["clipped"] = True
+        errors, _, _ = self._assess()
+        self.assertIn("role_clipping_or_overflow", [e["code"] for e in errors])
+
+    def test_measured_horizontal_disagreement_detected_without_vertical_fold_rule(self):
+        self.view["initial"]["roles"][0].update(
+            shapes=[{"x": 400, "y": 40, "w": 200, "h": 28}],
+            line_boxes=[{"x": 400, "y": 40, "w": 200, "h": 28}])
+        errors, _, unknowns = self._assess()
+        self.assertIn("role_clipping_or_overflow", [e["code"] for e in errors])
+        self.assertIn("role_horizontal_measurement_conflict", [u["code"] for u in unknowns])
+        self.view = _sim_profile()
+        # Within the same two-pixel horizontal tolerance; merely far
+        # below the current viewport does not imply clipping.
+        box = {"x": -2, "y": 1500, "w": 379, "h": 28}
+        self.view["initial"]["roles"][0].update(shapes=[box], line_boxes=[box])
+        errors, _, unknowns = self._assess()
+        self.assertEqual((errors, unknowns), ([], []))
+
+    def test_valid_outside_box_survives_malformed_other_box(self):
+        self.view["initial"]["roles"][0]["shapes"] = [
+            {}, {"x": 400, "y": 40, "w": 200, "h": 28}]
+        errors, _, unknowns = self._assess()
+        self.assertIn("role_clipping_or_overflow", [e["code"] for e in errors])
+        self.assertIn("role_geometry_unobserved", [u["code"] for u in unknowns])
+
+    def test_keyboard_focus_flags_are_typed(self):
+        fields = ("focus_visible", "indicator_style", "unoccluded")
+        for key in fields:
+            for value in ("false", 1, None):
+                self.view = _sim_profile()
+                self.view["focus"][0][key] = value
+                errors, _, unknowns = self._assess()
+                self.assertEqual(errors, [])
+                self.assertIn("keyboard_focus_unobserved", [u["code"] for u in unknowns])
+            del self.view["focus"][0][key]
+            self.assertIn("keyboard_focus_unobserved", [u["code"] for u in self._assess()[2]])
+        self.view = _sim_profile()
+        self.view["focus"][0]["id"] = None
+        errors, _, _ = self._assess()
+        self.assertIn("keyboard_focus_path", [e["code"] for e in errors])
+
+    def test_malformed_focus_row_does_not_erase_later_measured_negative(self):
+        self.brief["actions"].append({"id": "other", "label": "Again", "href": "#dmh-hero"})
+        self.recipe["hero"]["action_ids"].append("other")
+        for state in ("initial", "adjacent"):
+            self.view[state]["action_ids"].append("other")
+            self.view[state]["roles"].append(_sim_role("action:other"))
+        second = deepcopy(self.view["actions"][0])
+        second.update(id="other", href="#dmh-hero")
+        second["target"]["hash"] = "#dmh-hero"
+        self.view["actions"].append(second)
+        self.view["focus"] = [None, {"id": "other", "focus_visible": False,
+                                    "indicator_style": True, "unoccluded": True}]
+        errors, _, unknowns = self._assess()
+        self.assertIn("keyboard_focus_path", [e["code"] for e in errors])
+        self.assertIn("keyboard_focus_unobserved", [u["code"] for u in unknowns])
+
     def test_missing_or_invalid_text_contrast_is_unknown(self):
         variants = (None, {}, [], {"ratio": 5.5}, {"threshold": 4.5},
                     {"ratio": True, "threshold": 4.5},
