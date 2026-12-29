@@ -268,6 +268,65 @@ class RepairTests(unittest.TestCase):
                 self.assertIsNone(end.feedback)
                 self.assertEqual(end.summary()["rendered"], "UNOBSERVED")
 
+    def test_missing_measurement_cannot_be_accepted_as_render_pass_or_retry(self):
+        # These are mutated synthetic receipts, not actual browser evidence.
+        p = self.prepare(self.start("supported_render"))
+        recipe = json.loads(p.pending.recipe_bytes)
+        for field in ("contrast", "overlap", "count", "hit"):
+            with self.subTest(field=field):
+                report = simulated_browser(self.b, p.pending)
+                view = report["observations"][0]
+                if field == "contrast":
+                    del view["initial"]["roles"][0]["contrast"]
+                elif field == "overlap":
+                    del view["initial"]["overlap"]
+                else:
+                    del view["actions"][0][field]
+                # A falsely complete classification must not be accepted.
+                end = self.finish(p, observation(self.b, p, browser=report))
+                self.assertEqual(end.status, "HOLD")
+                self.assertIsNone(end.accepted)
+                self.assertIsNone(end.feedback)
+                # An honest partial report may retain the static artifact.
+                errors, unknowns = [], []
+                for item in report["observations"]:
+                    e, _, u = _assess_profile(item, self.b, recipe)
+                    errors.extend(e)
+                    unknowns.extend(u)
+                self.assertEqual(errors, [])
+                self.assertTrue(unknowns)
+                report.update(status="UNOBSERVED", errors=errors, unknowns=unknowns)
+                end = self.finish(p, observation(self.b, p, browser=report))
+                self.assertEqual(end.status, "STATIC_RENDER_UNOBSERVED")
+                self.assertEqual(end.summary()["rendered"], "OBSERVED")
+                self.assertIsNotNone(end.retained_static)
+                self.assertIsNone(end.accepted)
+                self.assertIsNone(end.feedback)
+
+    def test_malformed_action_row_preserves_measured_failure_without_retry(self):
+        # Synthetic partial observation: retain the known negative, while
+        # incomplete coverage prevents repair advice or render acceptance.
+        p = self.prepare(self.start("supported_render"))
+        recipe = json.loads(p.pending.recipe_bytes)
+        report = simulated_browser(self.b, p.pending)
+        view = report["observations"][0]
+        view["actions"][0]["hit"]["reachable"] = False
+        view["actions"].insert(0, {"id": None})
+        errors, unknowns = [], []
+        for item in report["observations"]:
+            e, _, u = _assess_profile(item, self.b, recipe)
+            errors.extend(e)
+            unknowns.extend(u)
+        self.assertIn("action_not_reachable", [e["code"] for e in errors])
+        self.assertIn("action_observation_roster", [u["code"] for u in unknowns])
+        report.update(status="FAIL", errors=errors, unknowns=unknowns)
+        end = self.finish(p, observation(self.b, p, browser=report))
+        self.assertEqual(end.status, "FAILED")
+        self.assertEqual(end.summary()["render_status"], "FAIL")
+        self.assertIsNotNone(end.retained_static)
+        self.assertIsNone(end.accepted)
+        self.assertIsNone(end.feedback)
+
     def test_malformed_response_has_one_format_replacement_and_no_candidate(self):
         s = self.prepare(self.start(), b'{"choice_id":"nosuch"}')
         self.assertEqual(s.pending.state, "response_refused")

@@ -340,8 +340,6 @@ def _assess_subject_label(roles: list[dict], brief: dict, recipe: dict,
         unknowns.append(_issue("subject_label_binding_unobserved", state, key))
     elif role["text"] != desired or role["tag"] != "p" or not role["in_hero_claim"]:
         errors.append(_issue("subject_label_binding_mismatch", state, key))
-    if role.get("contrast") is None:
-        unknowns.append(_issue("runtime_solid_contrast_unobserved", state, key))
     pack = brief.get("constraints", {}).get("font_pack")
     if pack is not None:
         from .font_css import font_aliases
@@ -418,13 +416,21 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
                         role["natural_height"] != a["height"]):
                     errors.append(_issue("actual_image_load_or_dimensions", name, role["key"]))
             contrast = role.get("contrast")
-            if contrast is not None:
-                if contrast["ratio"] is None:
+            # A raster has no text contrast predicate. A missing, malformed
+            # or non-finite text measurement is not evidence of good contrast.
+            if role["asset_id"] is None or contrast is not None:
+                data = contrast if type(contrast) is dict else {}
+                ratio, threshold = data.get("ratio"), data.get("threshold")
+                if (type(ratio) not in (int, float) or not 1 <= ratio <= 21.000000001
+                        or type(threshold) not in (int, float) or threshold not in (3, 4.5)):
+                    reason = data.get("reason")
+                    if ratio is not None or type(reason) is not str or not reason:
+                        reason = "measurement missing or invalid"
                     unknowns.append(_issue("runtime_solid_contrast_unobserved",
-                                           f'{name}: {contrast["reason"]}', role["key"]))
-                elif contrast["ratio"] < contrast["threshold"]:
+                                           f"{name}: {reason}", role["key"]))
+                elif ratio < threshold:
                     errors.append(_issue("runtime_solid_contrast",
-                        f'{name}: {contrast["ratio"]:.3f} < {contrast["threshold"]}', role["key"]))
+                        f"{name}: {ratio:.3f} < {threshold}", role["key"]))
         actual_media = [role["asset_id"] for role in roles if role["asset_id"] is not None]
         if actual_media != _expected_images(brief, recipe):
             errors.append(_issue("rendered_image_roster_mismatch", label))
@@ -443,21 +449,57 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
                            if role["asset_id"] is not None or role["key"].startswith("image:")]
             if image_roles != expected_roles:
                 errors.append(_issue("rendered_image_role_mismatch", label))
-        for pair in obs.get("overlap", []):
-            errors.append(_issue("essential_role_overlap", f'{label}: {pair[0]} / {pair[1]}'))
-    observed_actions = view.get("actions", [])
-    if [a["id"] for a in observed_actions] != actions:
-        unknowns.append(_issue("action_observation_roster", view["profile"]))
-    for a in observed_actions:
-        if a.get("count") not in (None, 1) or a.get("href_mismatch") or (
-                "hit" in a and not a["hit"]["reachable"]):
-            errors.append(_issue("action_not_reachable", a["id"], a["id"]))
-        elif not a["observed"]:
-            unknowns.append(_issue("action_activation_unobserved", a["id"], a["id"]))
+        overlap = obs.get("overlap")
+        if type(overlap) is not list:
+            unknowns.append(_issue("role_overlap_unobserved", label))
         else:
-            t = a.get("target", {})
-            if t.get("hash") != a["href"] or not t.get("visible") or not t.get("unoccluded"):
-                errors.append(_issue("action_target_not_visible", a["id"], a["id"]))
+            for pair in overlap:
+                if (type(pair) is not list or len(pair) != 2
+                        or any(type(k) is not str or k not in keys for k in pair)):
+                    unknowns.append(_issue("role_overlap_unobserved", label))
+                    continue
+                errors.append(_issue("essential_role_overlap", f"{label}: {pair[0]} / {pair[1]}"))
+    observed_actions = view.get("actions")
+    if type(observed_actions) is not list:
+        unknowns.append(_issue("action_observation_roster", view["profile"]))
+        observed_actions = []
+    else:
+        valid = [a for a in observed_actions
+                 if type(a) is dict and type(a.get("id")) is str]
+        if len(valid) != len(observed_actions) or [a["id"] for a in valid] != actions:
+            unknowns.append(_issue("action_observation_roster", view["profile"]))
+        # Missing/malformed rows do not erase a measured negative in a
+        # different, valid row.
+        observed_actions = valid
+    expected_hrefs = {a["id"]: a["href"] for a in brief["actions"]}
+    for a in observed_actions:
+        aid = a["id"]
+        if aid not in actions:
+            continue
+        href = a.get("href")
+        count = a.get("count")
+        count_measured = type(count) is int and count >= 0
+        hit = a.get("hit")
+        reachable = hit.get("reachable") if type(hit) is dict else None
+        mismatch = a.get("href_mismatch", False)
+        if ((count_measured and count != 1) or reachable is False or mismatch is True
+                or (type(href) is str and href != expected_hrefs[aid])):
+            errors.append(_issue("action_not_reachable", aid, aid))
+        elif (not count_measured or reachable is not True or type(href) is not str
+                or type(mismatch) is not bool):
+            unknowns.append(_issue("action_reachability_unobserved", aid, aid))
+        elif a.get("observed") is not True:
+            unknowns.append(_issue("action_activation_unobserved", aid, aid))
+        else:
+            t = a.get("target")
+            target = t if type(t) is dict else {}
+            actual_hash = target.get("hash")
+            visible, unoccluded = target.get("visible"), target.get("unoccluded")
+            if ((type(actual_hash) is str and actual_hash != expected_hrefs[aid])
+                    or visible is False or unoccluded is False):
+                errors.append(_issue("action_target_not_visible", aid, aid))
+            elif type(actual_hash) is not str or visible is not True or unoccluded is not True:
+                unknowns.append(_issue("action_target_unobserved", aid, aid))
     if actions:
         focus = view.get("focus", [])
         if len(focus) != len(actions):
