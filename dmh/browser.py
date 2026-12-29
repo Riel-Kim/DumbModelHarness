@@ -226,17 +226,23 @@ def _prepare(page: str | Path, brief: dict, recipe: dict) -> tuple[Path, dict, d
     return p, b, r, allowed, sha256(exact).hexdigest()
 
 
-def _expected_images(brief: dict, recipe: dict) -> list[str]:
-    ids = []
+def _expected_image_roles(brief: dict, recipe: dict) -> list[tuple[str, str]]:
+    """The compiled hero asset and ordered evidence owner/asset pairs."""
+    roles = []
     if recipe["hero"]["variant"] == "image":
-        ids.append(recipe["hero"]["media_id"])
+        media = recipe["hero"]["media_id"]
+        roles.append(("image:" + media, media))
     adjacent = recipe["adjacent"]
     if adjacent["variant"] in ("image", "mixed"):
         items = {item["id"]: item for item in brief["evidence"]}
         selected = (adjacent["image_evidence_ids"] if adjacent["variant"] == "mixed"
                     else adjacent["evidence_ids"])
-        ids.extend(items[key]["asset_id"] for key in selected)
-    return ids
+        roles.extend(("image:" + key, items[key]["asset_id"]) for key in selected)
+    return roles
+
+
+def _expected_images(brief: dict, recipe: dict) -> list[str]:
+    return [media for _, media in _expected_image_roles(brief, recipe)]
 
 
 def _load_playwright():
@@ -326,6 +332,10 @@ def _finite(value) -> bool:
         return False
 
 
+def _observed_count(value) -> bool:
+    return type(value) is int and value >= 0 and _finite(value)
+
+
 def _rectangles(value):
     """Keep measured rectangles without treating malformed rows as empty."""
     if type(value) is not list:
@@ -372,9 +382,11 @@ def _assess_subject_label(roles: list[dict], brief: dict, recipe: dict,
         if index >= head_index or (lhs_ok and rhs_ok and lhs and rhs and
                 max(b["y"] + b["h"] for b in lhs) > min(b["y"] for b in rhs) + 2):
             errors.append(_issue("subject_label_order", state, key))
-    if any(role.get(k) is None for k in ("text", "tag", "in_hero_claim")):
+    text, tag, claim = (role.get(k) for k in ("text", "tag", "in_hero_claim"))
+    text_ok, tag_ok = type(text) is str, type(tag) is str
+    if not text_ok or not tag_ok or type(claim) is not bool:
         unknowns.append(_issue("subject_label_binding_unobserved", state, key))
-    elif role["text"] != desired or role["tag"] != "p" or not role["in_hero_claim"]:
+    if ((text_ok and text != desired) or (tag_ok and tag != "p") or claim is False):
         errors.append(_issue("subject_label_binding_mismatch", state, key))
     pack = brief.get("constraints", {}).get("font_pack")
     if pack is not None:
@@ -402,10 +414,23 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
         if not obs:
             unknowns.append(_issue("state_unobserved", label))
             continue
-        if not obs.get("root_present") or obs.get("root_count") != 1:
+        present, count = obs.get("root_present"), obs.get("root_count")
+        # Native observation of an absent root has no remaining document
+        # measurements; a malformed presence/count is not the same result.
+        if present is False:
             errors.append(_issue("root_count", label))
             continue
-        if obs.get("h1_count") != 1 or obs.get("adjacent_heading_count") != 1:
+        if type(present) is not bool or not _observed_count(count):
+            unknowns.append(_issue("root_count_unobserved", label))
+        if _observed_count(count) and count != 1:
+            errors.append(_issue("root_count", label))
+            continue
+        if present is not True:
+            continue
+        headings = (obs.get("h1_count"), obs.get("adjacent_heading_count"))
+        if any(not _observed_count(n) for n in headings):
+            unknowns.append(_issue("primary_heading_count_unobserved", label))
+        if any(_observed_count(n) and n != 1 for n in headings):
             errors.append(_issue("primary_heading_count", label))
         if obs.get("action_ids") != actions or obs.get("evidence_ids") != evidence:
             errors.append(_issue("rendered_roster_mismatch", label))
@@ -484,9 +509,13 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
                 errors.append(_issue("role_clipping_or_overflow", name, role["key"]))
             if role["asset_id"] is not None:
                 a = assets.get(role["asset_id"])
-                if (not role["loaded"] or not a or
-                        role["natural_width"] != a["width"] or
-                        role["natural_height"] != a["height"]):
+                loaded = role.get("loaded")
+                width, height = role.get("natural_width"), role.get("natural_height")
+                if type(loaded) is not bool or not _observed_count(width) or not _observed_count(height):
+                    unknowns.append(_issue("actual_image_measurement_unobserved", name, role["key"]))
+                if (loaded is False or not a
+                        or (_observed_count(width) and width != a["width"])
+                        or (_observed_count(height) and height != a["height"])):
                     errors.append(_issue("actual_image_load_or_dimensions", name, role["key"]))
             contrast = role.get("contrast")
             # A raster has no text contrast predicate. A missing, malformed
@@ -504,24 +533,17 @@ def _assess_profile(view: dict, brief: dict, recipe: dict) -> tuple[list, list, 
                 elif ratio < threshold:
                     errors.append(_issue("runtime_solid_contrast",
                         f"{name}: {ratio:.3f} < {threshold}", role["key"]))
+        expected_roles = _expected_image_roles(brief, recipe)
         actual_media = [role["asset_id"] for role in roles if role["asset_id"] is not None]
-        if actual_media != _expected_images(brief, recipe):
+        if actual_media != [media for _, media in expected_roles]:
             errors.append(_issue("rendered_image_roster_mismatch", label))
-        if recipe["adjacent"]["variant"] == "mixed":
-            # An identical asset sequence can still be attached to the wrong
-            # presenter (e.g. a text-only row). Bind the existing image keys
-            # to the selected evidence IDs as well as the asset roster.
-            expected_roles = []
-            if recipe["hero"]["variant"] == "image":
-                media = recipe["hero"]["media_id"]
-                expected_roles.append(("image:" + media, media))
-            items = {item["id"]: item for item in brief["evidence"]}
-            expected_roles.extend(("image:" + key, items[key]["asset_id"])
-                                  for key in recipe["adjacent"]["image_evidence_ids"])
-            image_roles = [(role["key"], role["asset_id"]) for role in roles
-                           if role["asset_id"] is not None or role["key"].startswith("image:")]
-            if image_roles != expected_roles:
-                errors.append(_issue("rendered_image_role_mismatch", label))
+        # The asset sequence alone does not establish that each image
+        # belongs to the approved semantic owner, even in an ordinary
+        # layout with the same asset in more than one distinct role.
+        image_roles = [(role["key"], role["asset_id"]) for role in roles
+                       if role["asset_id"] is not None or role["key"].startswith("image:")]
+        if image_roles != expected_roles:
+            errors.append(_issue("rendered_image_role_mismatch", label))
         overlap = obs.get("overlap")
         if type(overlap) is not list:
             unknowns.append(_issue("role_overlap_unobserved", label))

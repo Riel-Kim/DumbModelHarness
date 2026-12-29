@@ -268,6 +268,18 @@ class RepairTests(unittest.TestCase):
                 self.assertIsNone(end.feedback)
                 self.assertEqual(end.summary()["rendered"], "UNOBSERVED")
 
+    def test_malformed_existing_root_or_heading_identity_is_not_render_pass(self):
+        p = self.prepare(self.start("supported_render"))
+        for key, value in (("root_present", "false"), ("root_count", True),
+                           ("h1_count", True), ("adjacent_heading_count", True)):
+            with self.subTest(key=key):
+                report = simulated_browser(self.b, p.pending)
+                report["observations"][0]["initial"][key] = value
+                end = self.finish(p, observation(self.b, p, browser=report))
+                self.assertEqual(end.status, "HOLD")
+                self.assertIsNone(end.accepted)
+                self.assertIsNone(end.feedback)
+
     def test_incomplete_geometry_or_focus_cannot_be_accepted_as_render_pass(self):
         p = self.prepare(self.start("supported_render"))
         for kind in ("zero_width", "client_larger", "huge_width", "bad_boxes", "mixed_boxes",
