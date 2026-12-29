@@ -19,6 +19,7 @@ from dmh.compiler import compile_page
 from dmh.contract import ContractError
 from test_gallery_rail_choice import rail_fixture, rail_cards, raw
 from test_choice import brief as ordinary_brief
+from test_compiler import _without_standalone_canvas_style
 from test_cli import _png
 
 
@@ -101,7 +102,8 @@ class GalleryProfilePureTests(unittest.TestCase):
             self.assertEqual(choice.canonical_bytes(choice.expand_packet_plan(frame.packet)), frame.plan_bytes)
             r = choice.resolve_choice(b, frame, raw(rail_cards(frame.plan)[0]), requirements=q)
             self.assertEqual(cli._sha(choice.canonical_bytes(r)), pins[1])
-            self.assertEqual(cli._sha(compile_page(b, r).encode("utf-8")), pins[2])
+            legacy = _without_standalone_canvas_style(compile_page(b, r), b, r)
+            self.assertEqual(cli._sha(legacy.encode("utf-8")), pins[2])
 
     def test_cli_plan_freeze_resolve_profile_repeat_and_actor_no_authority(self):
         b, _, q = rail_fixture()

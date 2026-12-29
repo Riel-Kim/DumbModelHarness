@@ -101,7 +101,54 @@ def _recipe(brief: dict, *, hero_layout: str = "axis_stack",
     }
 
 
+def _without_standalone_canvas_style(html, brief, recipe):
+    # Reverse only the new, exact shell attribute for historical byte pins.
+    legacy = f'<html lang="{brief["locale"]}">'
+    surface = recipe["theme"]["palette"]["surface"].lower()
+    expected = f'<html lang="{brief["locale"]}" style="background-color:{surface}">'
+    if html.count(expected) != 1:
+        raise AssertionError("expected one exact standalone surface canvas tag")
+    return html.replace(expected, legacy, 1)
+
+
 class CompilerTests(unittest.TestCase):
+    def test_standalone_canvas_matches_surface_without_changing_fragment(self):
+        for dark in (False, True):
+            with self.subTest(dark=dark):
+                brief = _brief()
+                recipe = _recipe(brief)
+                if dark:
+                    recipe["theme"]["palette"] = {
+                        "canvas": "#151a23", "surface": "#1C222D",
+                        "ink": "#f4ebdd", "muted": "#c1b9af",
+                        "accent": "#e6af79", "accent_ink": "#171b22",
+                        "border": "#586173",
+                    }
+                before = copy.deepcopy((brief, recipe))
+                page, fragment = compile_page(brief, recipe), compile_fragment(brief, recipe)
+                legacy = (
+                    '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">'
+                    '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                    '<title>Independent design fixture</title></head><body style="margin:0">\n'
+                    + fragment + "\n</body></html>\n"
+                )
+                self.assertEqual(_without_standalone_canvas_style(page, brief, recipe), legacy)
+                self.assertEqual((brief, recipe), before)
+                self.assertNotIn("<html", fragment)
+                self.assertNotIn("<body", fragment)
+
+    def test_standalone_canvas_applies_to_existing_mixed_and_font_gallery_profiles(self):
+        from test_mixed_checks import inputs
+        from test_intro_gallery_rail_compiler import gallery_rail_fixture
+
+        for brief, recipe in (inputs(), gallery_rail_fixture()[:2]):
+            with self.subTest(layout=recipe["adjacent"]["layout"], variant=recipe["adjacent"]["variant"]):
+                page = compile_page(brief, recipe)
+                _without_standalone_canvas_style(page, brief, recipe)
+                self.assertEqual(_Markup(page).named("body"), [{"style": "margin:0"}])
+                with self.assertRaisesRegex(ContractError, "standalone"):
+                    compile_fragment(brief, recipe)
+
     def test_axis_ledger_deterministic_and_immutable(self):
         brief = _brief()
         recipe = _recipe(brief)
@@ -294,7 +341,7 @@ class CompilerTests(unittest.TestCase):
         brief["actions"][0]["label"] = "모임 방식 둘러보기"
         recipe = _recipe(brief)
         html = compile_page(brief, recipe)
-        self.assertIn('<html lang="ko">', html)
+        self.assertIn('<html lang="ko" style="background-color:#fffdf7">', html)
         self.assertIn('data-dmh-root lang="ko"', html)
         self.assertIn(headline, html)
         self.assertIn(lead.strip(), html)
@@ -554,7 +601,8 @@ class PanoramaCompilerTests(unittest.TestCase):
             html = compile_page(brief, recipe)
             self.assertNotIn("dmh-panorama-intro", html)
             self.assertNotIn("--dmh-panorama-wrap", html)
-            self.assertEqual(hashlib.sha256(html.encode("utf-8")).hexdigest(), digest)
+            legacy = _without_standalone_canvas_style(html, brief, recipe)
+            self.assertEqual(hashlib.sha256(legacy.encode("utf-8")).hexdigest(), digest)
 
 
 class _ArtOnly(HTMLParser):
@@ -788,7 +836,8 @@ class OrnamentCompilerTests(unittest.TestCase):
             r = PanoramaCompilerTests._panorama_recipe(b)
             r["hero"]["knobs"] = {"intro_mode": mode}
             before = compile_page(b, r)
-            self.assertEqual(hashlib.sha256(before.encode()).hexdigest(), digest)
+            legacy = _without_standalone_canvas_style(before, b, r)
+            self.assertEqual(hashlib.sha256(legacy.encode()).hexdigest(), digest)
             for permission in (False, True):
                 b["constraints"]["allow_ornament"] = permission
                 self.assertEqual(compile_page(b, r), before)
@@ -896,7 +945,8 @@ class FontCompilerTests(unittest.TestCase):
                 brief, recipe = OrnamentCompilerTests._ornament_fixture(
                     layout=layout, form=form, locale=locale)
                 page, fragment = compile_page(brief, recipe), compile_fragment(brief, recipe)
-                self.assertEqual(hashlib.sha256(page.encode()).hexdigest(), page_digest)
+                legacy = _without_standalone_canvas_style(page, brief, recipe)
+                self.assertEqual(hashlib.sha256(legacy.encode()).hexdigest(), page_digest)
                 self.assertEqual(hashlib.sha256(fragment.encode()).hexdigest(), fragment_digest)
                 self.assertNotIn("data-dmh-font-pack", page)
                 self.assertNotIn("DMH Fraunces", page)
@@ -990,7 +1040,8 @@ class KoreanFontCompilerTests(unittest.TestCase):
             (True, "d1b9834199f52e8abc4a345944d48f9b51629ae39addd57ed951ec454408ccc0"),
         ):
             b, r = FontCompilerTests._font_fixture(ornaments=ornaments)
-            self.assertEqual(hashlib.sha256(compile_page(b, r).encode()).hexdigest(), digest)
+            legacy = _without_standalone_canvas_style(compile_page(b, r), b, r)
+            self.assertEqual(hashlib.sha256(legacy.encode()).hexdigest(), digest)
             with self.assertRaisesRegex(ContractError, "standalone"):
                 compile_fragment(b, r)
 

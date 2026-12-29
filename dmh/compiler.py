@@ -1791,9 +1791,13 @@ def compile_page(brief: dict[str, Any], recipe: dict[str, Any]) -> str:
     # exactly the manifest paths. Font bytes are staged/verified separately.
     selected_pack = brief["constraints"].get("font_pack")
     prelude = font_style_block(selected_pack) if selected_pack is not None else ""
+    # A short standalone document continues the final section surface on
+    # its canvas. Scoped fragments must not paint the host document.
+    surface = _e(recipe["theme"]["palette"]["surface"])
     return (
         '<!doctype html>\n'
-        f'<html lang="{_e(brief["locale"])}"><head><meta charset="utf-8">'
+        f'<html lang="{_e(brief["locale"])}" style="background-color:{surface}">'
+        '<head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>{_e(brief["subject"])}</title>' + prelude + '</head><body style="margin:0">\n'
         + _fragment(brief, recipe) + "\n</body></html>\n"

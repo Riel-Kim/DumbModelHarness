@@ -19,6 +19,7 @@ from dmh.compiler import compile_page
 from dmh.contract import ContractError, gallery_rail_brief_eligible, validate_brief, validate_recipe
 from dmh.evaluation import semantic_check
 from test_choice import action, brief
+from test_compiler import _without_standalone_canvas_style
 from test_font_ko_contract_choice import _korean
 from test_gallery_rail_choice import rail_fixture
 from test_intake import _req
@@ -238,8 +239,10 @@ class NewDisplayPackTests(unittest.TestCase):
         ]
         for b, *digests in expected:
             f = freeze_plan(b)
-            html = compile_page(b, f.plan["choices"][0]["recipe"])
-            self.assertEqual([sha256(html.encode()).hexdigest(), f.plan_sha256,
+            recipe = f.plan["choices"][0]["recipe"]
+            html = compile_page(b, recipe)
+            legacy = _without_standalone_canvas_style(html, b, recipe)
+            self.assertEqual([sha256(legacy.encode()).hexdigest(), f.plan_sha256,
                               f.packet_sha256, f.identity_sha256], digests)
         self.assertEqual(css.font_style_block(), css.font_style_block(fp.PACK_ID))
         self.assertEqual(sha256(css.font_style_block().encode()).hexdigest(),
