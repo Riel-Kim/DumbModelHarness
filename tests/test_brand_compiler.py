@@ -10,6 +10,7 @@ from dmh.compiler import compile_fragment, compile_page
 from dmh.contract import validate_recipe
 from dmh.evaluation import semantic_check
 from test_brand_label import fixture as brief_fixture, recipe as base_recipe
+from test_compiler import _without_standalone_canvas_style
 
 
 def landings():
@@ -64,7 +65,8 @@ def legacy_matrix_digest():
     for profile, layout, variant, mode in landings():
         b, r, q = prepared(profile, layout, variant, mode, False)
         html = compile_page(b, r)
-        record = [profile, layout, variant, mode, digest(html.encode("utf-8"))]
+        legacy = _without_standalone_canvas_style(html, b, r)
+        record = [profile, layout, variant, mode, digest(legacy.encode("utf-8"))]
         if profile == "en-system":
             record.append(digest(compile_fragment(b, r).encode("utf-8")))
         records.append(record)
