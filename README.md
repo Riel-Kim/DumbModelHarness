@@ -8,7 +8,7 @@ Choose from the [existing composition recipes](docs/composition-recipes.md). The
 
 ## Quick start
 
-Python 3.11 or newer. The core uses the standard library; no model API is needed to try this example.
+Python 3.11 or newer. The core uses the standard library; no model API is needed to try this example. Static CI currently covers Python 3.11 and 3.12 on Ubuntu; Windows and macOS runs have not been qualified. See the [host and filesystem prerequisites](docs/workflow.md#host-and-filesystem-prerequisites).
 
 ```sh
 python -m dmh plan examples/reading-guide.brief.json
@@ -20,6 +20,8 @@ python -m unittest discover -s tests -v
 Open the generated `example-output/index.html` in your browser. Use a **new** output directory on each build. The last check intentionally exits with code 3 when static checks pass but browser observation is unavailable or disabled. It does not report delivered/verified design quality.
 
 An optional browser adapter can be used via `--browser auto` if Playwright and its supported Chromium are already installed and usable in your environment. The adapter does not install a browser, disable its sandbox, or silently substitute another renderer. Its native launch was **not qualified** in the development environment; a successful compile or a simulated browser unit test is not a successful runtime measurement.
+
+For a model-free Korean text-only example using the bundled Wanted Sans Variable font and the complete plan/freeze/resolve/build/evaluate/check workflow, see [Slow Walk (느린 산책)](examples/slow-walk/README.md).
 
 For a model-free gallery example with three locally generated original artworks and bundled fonts (optional Pillow authoring dependency), see [Chromatic Hours](examples/chromatic-hours/README.md).
 
