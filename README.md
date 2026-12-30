@@ -2,7 +2,7 @@
 
 An authoring guide to help smaller AI models create original, well-designed landing pages in their existing web stack, rather than recoloring a preset website.
 
-**Status: standalone core candidate.** This source contains the proposed authoring skill for direct review and use in an existing authoring agent. It is not a published release or a runnable package. No method registry, optional runtime components, supported client list, or improvement in model quality has been established.
+**Status: standalone core and optional method source candidates.** This source presents the authoring skill and two neutral local method candidates for source review, including one optional original keyed-reader example. It is not a released or validated method pack, installed package, or evidence of supported clients, browser behavior, visual quality, or model improvement.
 
 ## How to try the core
 
@@ -13,7 +13,7 @@ An authoring guide to help smaller AI models create original, well-designed land
 
 Example: "Create a fictional independent type exhibition's landing page. Choose the visual direction, retain any supplied required text, and make the page readable across screen sizes."
 
-The core is sufficient to give authoring guidance without a method bundle. Concrete local design techniques may later be supplied as optional, reviewed references; the agent can choose useful ones, combine them, or work without them. A user-required exact method that is unavailable or inapplicable must be clarified or left unresolved.
+The core is sufficient to give authoring guidance without a method bundle. Optional [candidate navigation](landing-author/references/INDEX.md) and [candidate registry](landing-author/references/registry.json) link two source-reviewed local techniques, not adopted or visually verified methods. Consult a current, independently verified authorized exact reference only when useful; combine relevant techniques or work directly. A user-required exact method that is unavailable or inapplicable must be clarified or left unresolved.
 
 ## Development and evidence
 
@@ -21,7 +21,7 @@ This core does not generate a preset page, publish a site, or alter protected ho
 
 For contributors, [Development](DEVELOPMENT.md) describes the planned architecture; [Verification](VERIFICATION.md) defines acceptance and research evidence. Ordinary page authors do not need to read either document.
 
-We have not demonstrated that the core improves the quality of a smaller model. The intended comparison uses the same model and comparable conditions on new topics, checks actual completed pages against their required content and behavior, and uses independent visual review. Self-checks do not establish a formal research grade or authorize publication.
+Development diagnostics with Low-capacity authors remain unreliable: observed source attempts omitted complete native fallback reading, mismatched selected art and explanation, or failed to gate enhancement controls and preserve hidden-state CSS behavior. An independently authored optional local keyed example has passing pure selection tests, not actual browser behavior or proof of corrected Low authoring. The latest independently reviewed source diagnostic still has an illustration/meaning contradiction and conflicting hidden-state CSS despite complete native readers and passing pure key checks. We have not demonstrated improvements in model quality. The intended comparison uses the same model and comparable conditions on new topics, checks actual complete pages and behavior, and uses independent visual review. Self-checks do not establish a research grade or authorize publication.
 
 ## Contributing and license
 
