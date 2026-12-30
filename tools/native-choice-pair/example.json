@@ -1,0 +1,21 @@
+{
+  "tables": [{
+    "id": "sorter",
+    "groups": [
+      {"id": "marble", "legend": "Marble color", "options": [
+        {"id": "green", "label": "Green"}, {"id": "silver", "label": "Silver"}
+      ]},
+      {"id": "gate", "legend": "Gate", "options": [
+        {"id": "near", "label": "Near gate"}, {"id": "far", "label": "Far gate"}
+      ]}
+    ],
+    "notice": "Choose a marble and a gate to see the bin.",
+    "resultLabel": "Collection bin",
+    "results": [
+      {"id": "g-near", "when": {"marble": "green", "gate": "near"}, "text": "Bin A, upper shelf."},
+      {"id": "g-far", "when": {"marble": "green", "gate": "far"}, "text": "Bin B, upper shelf."},
+      {"id": "s-near", "when": {"marble": "silver", "gate": "near"}, "text": "Bin A, lower shelf."},
+      {"id": "s-far", "when": {"marble": "silver", "gate": "far"}, "text": "Bin B, lower shelf."}
+    ]
+  }]
+}

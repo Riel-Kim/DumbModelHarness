@@ -17,6 +17,8 @@ The core is sufficient to give authoring guidance without a method bundle. Optio
 
 For Korean typography, optionally consult the [local webfont selection and type-fit note](landing-author/references/korean-typefaces.md) when relevant; no font package or method activation is required.
 
+For two independent local choices that determine a text result, the optional [native choice-pair helper](tools/native-choice-pair/README.md) builds native radio controls and scoped CSS. It does not choose a page layout or establish visual quality.
+
 ## Development and evidence
 
 This core does not generate a preset page, publish a site, or alter protected host files. Optional lookup, isolated source custody, and independent QA are potential later capabilities, not prerequisites for direct authoring. Add them only when actual use demonstrates a need.
