@@ -15,6 +15,8 @@ Example: "Create a fictional independent type exhibition's landing page. Choose 
 
 The core is sufficient to give authoring guidance without a method bundle. Optional [candidate navigation](landing-author/references/INDEX.md) and [candidate registry](landing-author/references/registry.json) link ten source-reviewed local technique candidates, not adopted or qualified methods. Consult a current, independently verified authorized exact reference only when useful; combine relevant techniques or work directly. A user-required exact method that is unavailable or inapplicable must be clarified or left unresolved.
 
+For Korean typography, optionally consult the [local webfont selection and type-fit note](landing-author/references/korean-typefaces.md) when relevant; no font package or method activation is required.
+
 ## Development and evidence
 
 This core does not generate a preset page, publish a site, or alter protected host files. Optional lookup, isolated source custody, and independent QA are potential later capabilities, not prerequisites for direct authoring. Add them only when actual use demonstrates a need.
