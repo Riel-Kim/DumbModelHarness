@@ -19,6 +19,8 @@ python -B prefinal.py --root "$DRAFT" --supply-manifest "$SUPPLY" --inline-scrip
 python -B -m unittest discover -p 'test_*.py'
 ```
 
+Keep the helper directory immutable: use the documented CLI with `python -B` (or set `PYTHONDONTWRITEBYTECODE=1` for that invocation). Plain Python execution or imports may create `__pycache__` beside the helper modules. Do not import or compile them in the immutable author scope. This prevents ordinary automatic bytecode cache writes only; it is not a general filesystem enforcement mechanism.
+
 The receipt independently records entry digest/byte count, existing literal scope diagnostic, and explicit HTML primary language declaration (en or ko). Unicode writing-system counts and excerpts are lexical advisories only, not inferred/rendered language. No mandatory ratio; legitimate mixed copy is allowed. For optional syntax observation, one supported closed inline classic script is checked once via trusted Node `--check --input-type=commonjs -` using stdin, bounded 256 KB and 3 seconds, empty environment and no shell. It parses only; never executes JavaScript, imports, URLs or a module graph. Script contexts/types/attributes outside the narrow supported subset, multiple scripts, unavailable Node, timeouts and unclassified diagnostics remain LIMITED. Node grammar/version is not browser validity; a positive parse cannot establish runtime correctness or upgrade legacy script HOLD.
 
 | Overall | Exit | Meaning |
