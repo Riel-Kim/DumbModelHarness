@@ -44,6 +44,8 @@ If a partial Korean face lacks a character, do not assume automatic fallback wil
 
 For ordinary space-separated Korean copy, prefer word-aware wrapping such as `word-break: keep-all`; a genuinely overlong unbreakable token may need `overflow-wrap: anywhere` in a constrained, shrinkable region. Fit headings at the actual available width through natural phrase breaks, text measure, font size, tracking and leading. Do not force syllable splits, alter required literal spacing, clip text, or shrink body copy merely to fit. Preserve the intended text roles and verify complete visible Korean words, readable hierarchy and emergency overflow behavior at desktop and relevant narrow widths. Choose equivalent native techniques when appropriate; this is not a prescribed font, size, style, or layout.
 
+When a breakpoint hides a manual `<br>`, preserve any intended space in the markup (e.g. `전시<br> 안내` for ‘전시 안내’); a hidden break alone adds no space. Read the rendered heading at both widths to catch joined words even when its height is unchanged.
+
 ### Short ordinals and durations
 
 If a short label such as `제3편` or `8분` needs to stay together, apply `white-space: nowrap` only to that existing token, not to the whole row or link. In a grid, the label can take a `max-content` track beside a shrinkable `minmax(0, 1fr)` phrase track. An inline label followed by a normal space also works without a dedicated column. Keep ordinary Korean body and phrase wrapping intact, including emergency breaks for overlong text. Check the actual label for clipping or overlap at narrow widths and with enlarged text; don’t apply this treatment automatically to numbers.
