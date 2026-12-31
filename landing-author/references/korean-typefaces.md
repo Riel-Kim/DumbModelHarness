@@ -2,23 +2,23 @@
 
 Choose 0–2 families that fit the current subject and reading. One complete variable face often suffices. Use only licensed, authorized local files and the weights actually needed. This note does not authorize automatic font downloads, installation, or runtime CDNs. System fonts are also valid.
 
-The table gives original encoded file bytes and direct coverage of the 11,172 modern **precomposed Hangul** syllables, not all Unicode or actual fallback-free rendering.
+The table gives original encoded file bytes and counts direct cmap mappings among the 11,172 modern **precomposed Hangul** syllables. A mapped syllable can have an empty outline; a mapping does not guarantee visible text or browser fallback.
 
 | Family / option | Format, weight | Bytes | Hangul |
 |---|---|---:|---:|
 | Wanted Sans | WOFF2 variable 400–1000 | 1,289,292 | 11,172 |
 | Pretendard | WOFF2 variable 45–920 (official CSS) | 2,057,688 | 11,172 |
-| SUIT complete | TTF variable 100–900 | 1,585,020 | 11,172 |
+| SUIT (partial outlines) | TTF variable 100–900 | 1,585,020 | 11,172 mapped; 2,668 nonempty at weights 100, 400, 700 and 900 |
 | SUIT partial | WOFF2 variable 100–900 | 624,536 | 2,668 |
 | SUIT partial | WOFF2 400 | 167,672 | 2,668 |
-| Paperlogy | WOFF2 400 / 700 / 800 | 438,072 / 440,468 / 430,124 | 11,172 each |
+| Paperlogy (partial outlines) | WOFF2 400 / 700 / 800 | 438,072 / 440,468 / 430,124 | 11,172 mapped; 2,780 nonempty in each |
 | Kakao Big Sans | TTF 400 / 700 / 800 | 1,520,544 / 1,552,576 / 1,573,336 | 11,172 each |
 | Hahmlet partial | TTF variable 100–900 | 3,559,144 | 2,788 |
 | Diphylleia partial | TTF 400 | 1,947,768 | 2,781 |
 | Asta Sans | TTF variable 300–800 | 5,771,772 | 11,172 |
 | Orbit partial | TTF 400 | 784,480 | 2,780 |
 
-Possible directions, not prescribed styles: Wanted Sans (balanced brand/UI), Pretendard or SUIT (restrained reading), Paperlogy (geometric identity), Kakao Big Sans (friendly digital), Hahmlet or Diphylleia (editorial short-copy accent), Asta Sans (squared technical/product typography), Orbit (coding-inspired short display text). Paperlogy 400+700 is 878,540 bytes. Do not load unrelated weights or mistake the partial SUIT WOFF2 for the complete TTF. Asta Sans is a comparatively heavy original TTF; an official WOFF2 was not examined, and a lighter complete face may be more appropriate. Despite the upstream description of full modern Hangul, the exact inspected Orbit TTF maps only 2,780 precomposed syllables. Use Orbit only at its actual 400 weight for fully audited short text with an explicit suitable full-coverage fallback, not for ordinary body copy. Neither option is required.
+Possible directions, not prescribed styles: Wanted Sans (balanced brand/UI), Pretendard (restrained reading), SUIT (restrained short labels), Paperlogy (geometric short labels), Kakao Big Sans (friendly digital), Hahmlet or Diphylleia (editorial short-copy accent), Asta Sans (squared technical/product typography), Orbit (coding-inspired short display text). Paperlogy 400+700 is 878,540 bytes. Do not load unrelated weights. Use the examined SUIT and Paperlogy files only for audited short text. In each Paperlogy weight, 8,392 mapped syllables have empty outlines. The SUIT TTF has 8,504 mapped but empty syllables at the checked weights; the two SUIT WOFF2 files map only 2,668 syllables. For example, `갂` (U+AC02) is mapped but blank in the TTF and all three Paperlogy files. Set the entire affected word in a face verified to draw it rather than relying on automatic fallback. Asta Sans is a comparatively heavy original TTF; an official WOFF2 was not examined, and a lighter complete face may be more appropriate. Despite the upstream description of full modern Hangul, the exact inspected Orbit TTF maps only 2,780 precomposed syllables. Use Orbit only at its actual 400 weight for fully audited short text with an explicit suitable full-coverage fallback, not for ordinary body copy. Neither option is required.
 
 ## Examined upstream source files
 
